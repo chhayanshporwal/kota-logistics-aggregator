@@ -1,11 +1,25 @@
 import type {
+  CanonicalStatus,
   CarrierSegment,
+  CreateShipmentRequestDto,
+  CreateShipmentResponseDto,
   IntegrationMode,
   KycStatus,
   MarkupType,
+  PaymentInitiateRequestDto,
+  PaymentInitiateResponseDto,
+  RateCompareRequestDto,
+  RateCompareResponseDto,
   RateZone,
   ServiceType,
+  ShipmentCancelResponseDto,
+  ShipmentDto,
+  ShipmentListResponseDto,
   UserRole,
+  WalletLedgerResponseDto,
+  WalletSummaryResponseDto,
+  WalletTopupRequestDto,
+  WalletTopupResponseDto,
 } from '@mca/shared';
 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
@@ -172,7 +186,7 @@ async function refreshAccessToken(): Promise<string | null> {
   return refreshInFlight;
 }
 
-export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function fetchWithAuthRetry(path: string, init: RequestInit = {}): Promise<Response> {
   const buildHeaders = (token: string | null) => {
     const headers = new Headers(init.headers);
     if (token) headers.set('Authorization', `Bearer ${token}`);
@@ -187,7 +201,11 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     headers: buildHeaders(getAccessToken()),
   });
 
-  const isAuthEndpoint = path.startsWith('/api/v1/auth/login') || path.startsWith('/api/v1/auth/refresh');
+  const isAuthEndpoint =
+    path.startsWith('/api/v1/auth/login') ||
+    path.startsWith('/api/v1/auth/register') ||
+    path.startsWith('/api/v1/auth/refresh');
+
   if (res.status === 401 && !isAuthEndpoint) {
     const freshToken = await refreshAccessToken();
     if (freshToken) {
@@ -198,19 +216,27 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     }
   }
 
-  if (!res.ok) {
-    let message = `Request failed (${res.status})`;
-    let errors: CsvValidationError[] | undefined;
-    try {
-      const errBody = (await res.json()) as { error?: string; errors?: CsvValidationError[] };
-      if (errBody.error) message = errBody.error;
-      if (errBody.errors) errors = errBody.errors;
-    } catch {
-      // ignore non-JSON error body
-    }
-    throw new ApiError(res.status, message, errors);
-  }
+  return res;
+}
 
+async function parseErrorResponse(res: Response): Promise<ApiError> {
+  let message = `Request failed (${res.status})`;
+  let errors: CsvValidationError[] | undefined;
+  try {
+    const errBody = (await res.json()) as { error?: string; errors?: CsvValidationError[] };
+    if (errBody.error) message = errBody.error;
+    if (errBody.errors) errors = errBody.errors;
+  } catch {
+    // ignore non-JSON error body
+  }
+  return new ApiError(res.status, message, errors);
+}
+
+export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetchWithAuthRetry(path, init);
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
   return (await res.json()) as T;
 }
 
@@ -226,6 +252,28 @@ export async function loginUser(identifier: string, password: string): Promise<{
   }>('/api/v1/auth/login', {
     method: 'POST',
     body: JSON.stringify({ identifier, password }),
+  });
+  setAuthSession(data.accessToken, data.refreshToken, data.user);
+  return data;
+}
+
+export async function registerUser(payload: {
+  name: string;
+  email: string;
+  phone: string;
+  password: string;
+}): Promise<{
+  accessToken: string;
+  refreshToken: string;
+  user: AuthUser;
+}> {
+  const data = await apiFetch<{
+    accessToken: string;
+    refreshToken: string;
+    user: AuthUser;
+  }>('/api/v1/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(payload),
   });
   setAuthSession(data.accessToken, data.refreshToken, data.user);
   return data;
@@ -274,4 +322,91 @@ export async function uploadCarrierRateCardFile(
       body: formData,
     },
   );
+}
+
+// ── Milestone 2 Portal APIs ────────────────────────────
+
+export async function compareRates(payload: RateCompareRequestDto): Promise<RateCompareResponseDto> {
+  return apiFetch<RateCompareResponseDto>('/api/v1/rates/compare', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchWalletSummary(): Promise<WalletSummaryResponseDto> {
+  return apiFetch<WalletSummaryResponseDto>('/api/v1/wallet');
+}
+
+export async function fetchWalletLedger(page = 1, limit = 15): Promise<WalletLedgerResponseDto> {
+  const query = new URLSearchParams({ page: String(page), limit: String(limit) });
+  return apiFetch<WalletLedgerResponseDto>(`/api/v1/wallet/ledger?${query.toString()}`);
+}
+
+export async function initiateWalletTopup(
+  payload: PaymentInitiateRequestDto,
+): Promise<PaymentInitiateResponseDto> {
+  return apiFetch<PaymentInitiateResponseDto>('/api/v1/wallet/topup/initiate', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function confirmWalletTopup(
+  payload: WalletTopupRequestDto,
+  idempotencyKey: string,
+): Promise<WalletTopupResponseDto> {
+  return apiFetch<WalletTopupResponseDto>('/api/v1/wallet/topup', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createShipment(
+  payload: CreateShipmentRequestDto,
+  idempotencyKey: string,
+): Promise<CreateShipmentResponseDto> {
+  return apiFetch<CreateShipmentResponseDto>('/api/v1/shipments', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchShipments(params?: {
+  page?: number;
+  limit?: number;
+  status?: CanonicalStatus | '';
+}): Promise<ShipmentListResponseDto> {
+  const query = new URLSearchParams();
+  if (params?.page) query.set('page', String(params.page));
+  if (params?.limit) query.set('limit', String(params.limit));
+  if (params?.status) query.set('status', params.status);
+  const qs = query.toString();
+  return apiFetch<ShipmentListResponseDto>(`/api/v1/shipments${qs ? `?${qs}` : ''}`);
+}
+
+export async function fetchShipmentDetail(id: string): Promise<ShipmentDto> {
+  const data = await apiFetch<{ shipment: ShipmentDto }>(`/api/v1/shipments/${id}`);
+  return data.shipment;
+}
+
+export async function cancelShipment(id: string): Promise<ShipmentCancelResponseDto> {
+  return apiFetch<ShipmentCancelResponseDto>(`/api/v1/shipments/${id}/cancel`, {
+    method: 'POST',
+  });
+}
+
+export async function downloadShipmentLabelBlob(
+  id: string,
+): Promise<{ blob: Blob; filename: string }> {
+  const res = await fetchWithAuthRetry(`/api/v1/shipments/${id}/label`);
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] ?? `label-${id}.pdf`;
+  const blob = await res.blob();
+  return { blob, filename };
 }

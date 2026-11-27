@@ -1,0 +1,298 @@
+'use client';
+
+import { useState } from 'react';
+import {
+  AlertCircle,
+  Ban,
+  Download,
+  Package,
+  RefreshCw,
+} from 'lucide-react';
+import {
+  CANONICAL_STATUSES,
+  type CanonicalStatus,
+  type ShipmentCancelResponseDto,
+  type ShipmentDto,
+} from '@mca/shared';
+import {
+  ApiError,
+  cancelShipment,
+  downloadShipmentLabelBlob,
+} from '@/lib/api';
+import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
+import { Select } from '@/components/ui/Select';
+import { Skeleton } from '@/components/ui/Skeleton';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/Table';
+
+export interface ShipmentsTabProps {
+  shipments: ShipmentDto[];
+  statusFilter: CanonicalStatus | '';
+  isLoading: boolean;
+  error: string | null;
+  onStatusFilterChange: (next: CanonicalStatus | '') => void;
+  onRetry: () => void;
+  onShipmentCancelled: (res: ShipmentCancelResponseDto) => void;
+}
+
+function statusBadgeVariant(status: CanonicalStatus) {
+  if (status === 'DELIVERED') return 'success';
+  if (status === 'CANCELLED' || status === 'LOST_OR_DAMAGED') return 'destructive';
+  if (status === 'NDR_OPEN' || status.startsWith('RTO_')) return 'warning';
+  if (status === 'BOOKED' || status === 'LABEL_GENERATED') return 'default';
+  return 'secondary';
+}
+
+function isCancellable(status: CanonicalStatus): boolean {
+  return status === 'BOOKED' || status === 'LABEL_GENERATED';
+}
+
+export function ShipmentsTab({
+  shipments,
+  statusFilter,
+  isLoading,
+  error,
+  onStatusFilterChange,
+  onRetry,
+  onShipmentCancelled,
+}: ShipmentsTabProps) {
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+
+  async function handleDownloadLabel(shipment: ShipmentDto) {
+    setActionError(null);
+    setDownloadingId(shipment.id);
+    try {
+      const { blob, filename } = await downloadShipmentLabelBlob(shipment.id);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Unable to download 4×6 label PDF.');
+    } finally {
+      setDownloadingId(null);
+    }
+  }
+
+  async function handleCancel(shipment: ShipmentDto) {
+    setActionError(null);
+    setCancellingId(shipment.id);
+    try {
+      const res = await cancelShipment(shipment.id);
+      onShipmentCancelled(res);
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Unable to cancel shipment.');
+    } finally {
+      setCancellingId(null);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-4">
+        <div>
+          <h2 className="text-sm font-semibold text-foreground">Your Shipments</h2>
+          <p className="text-xs text-muted-foreground">
+            Download 4×6 thermal PDF labels or cancel eligible pre-pickup bookings for an automatic
+            wallet refund.
+          </p>
+        </div>
+
+        <div className="flex w-full items-center gap-2 sm:w-auto">
+          <Select
+            aria-label="Filter shipments by status"
+            value={statusFilter}
+            onChange={(e) => onStatusFilterChange(e.target.value as CanonicalStatus | '')}
+            className="sm:w-52"
+          >
+            <option value="">All Statuses</option>
+            {CANONICAL_STATUSES.map((st) => (
+              <option key={st} value={st}>
+                {st}
+              </option>
+            ))}
+          </Select>
+          <Button variant="outline" size="sm" onClick={onRetry}>
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Refresh
+          </Button>
+        </div>
+      </div>
+
+      {actionError && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{actionError}</span>
+        </div>
+      )}
+
+      {isLoading ? (
+        <div className="space-y-3" role="status" aria-busy="true">
+          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-24 w-full" />
+        </div>
+      ) : error ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive"
+        >
+          <span>{error}</span>
+          <Button variant="outline" size="sm" onClick={onRetry}>
+            Retry
+          </Button>
+        </div>
+      ) : shipments.length === 0 ? (
+        <div className="rounded-lg border border-border bg-surface p-8 text-center">
+          <Package className="mx-auto h-8 w-8 text-muted-foreground" aria-hidden="true" />
+          <p className="mt-2 text-sm font-medium text-foreground">No shipments found</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Compare carrier rates and book your first shipment to generate an AWB &amp; 4×6 label.
+          </p>
+        </div>
+      ) : (
+        <div className="rounded-lg border border-border bg-surface">
+          {/* Mobile card layout */}
+          <ul className="divide-y divide-border md:hidden">
+            {shipments.map((s) => (
+              <li key={s.id} className="space-y-3 p-4 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-mono font-semibold text-foreground">
+                      {s.awbNumber ?? s.orderNumber}
+                    </p>
+                    <p className="text-muted-foreground">
+                      {s.carrierName} • {s.serviceType} • {s.fulfillmentMode}
+                    </p>
+                  </div>
+                  <Badge variant={statusBadgeVariant(s.canonicalStatus)}>{s.canonicalStatus}</Badge>
+                </div>
+
+                <div className="flex items-center justify-between text-muted-foreground">
+                  <span>EDD: {s.passThroughEdd ?? '—'}</span>
+                  <span className="font-semibold text-foreground">₹{s.customerPriceInr}</span>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {s.labelUrl && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={downloadingId === s.id}
+                      onClick={() => void handleDownloadLabel(s)}
+                    >
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      {downloadingId === s.id ? 'Downloading...' : 'Download 4×6 Label'}
+                    </Button>
+                  )}
+                  {isCancellable(s.canonicalStatus) && (
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      disabled={cancellingId === s.id}
+                      onClick={() => void handleCancel(s)}
+                    >
+                      <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                      {cancellingId === s.id ? 'Cancelling...' : 'Cancel & Refund'}
+                    </Button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+
+          {/* Desktop table layout */}
+          <div className="hidden md:block">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Order / AWB</TableHead>
+                  <TableHead>Carrier &amp; Mode</TableHead>
+                  <TableHead>Destination</TableHead>
+                  <TableHead>EDD</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="text-right">Price</TableHead>
+                  <TableHead className="text-right">Actions</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {shipments.map((s) => (
+                  <TableRow key={s.id}>
+                    <TableCell>
+                      <p className="font-mono text-xs font-semibold text-foreground">
+                        {s.awbNumber ?? 'Pending AWB'}
+                      </p>
+                      <p className="font-mono text-[11px] text-muted-foreground">{s.orderNumber}</p>
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      <p className="font-medium text-foreground">
+                        {s.carrierName} ({s.serviceType})
+                      </p>
+                      <p className="text-muted-foreground">
+                        {s.fulfillmentMode} • {s.paymentMode}
+                      </p>
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {s.destJson.city}, {s.destJson.pincode}
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {s.passThroughEdd ?? '—'}
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={statusBadgeVariant(s.canonicalStatus)}>{s.canonicalStatus}</Badge>
+                    </TableCell>
+                    <TableCell className="text-right font-mono text-xs font-semibold">
+                      ₹{s.customerPriceInr}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="flex justify-end gap-2">
+                        {s.labelUrl && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={downloadingId === s.id}
+                            onClick={() => void handleDownloadLabel(s)}
+                          >
+                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                            {downloadingId === s.id ? 'Downloading...' : '4×6 Label'}
+                          </Button>
+                        )}
+                        {isCancellable(s.canonicalStatus) && (
+                          <Button
+                            variant="destructive"
+                            size="sm"
+                            disabled={cancellingId === s.id}
+                            onClick={() => void handleCancel(s)}
+                          >
+                            <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                            {cancellingId === s.id ? 'Cancelling...' : 'Cancel & Refund'}
+                          </Button>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
