@@ -172,7 +172,7 @@ describe('ACID Wallet Ledger Concurrency & Idempotency', () => {
       creditWallet({
         userId,
         amountInr: 100,
-        category: 'BOOKING_REFUND',
+        category: 'CANCELLATION_REFUND',
         idempotencyKey: key,
       }),
     ).rejects.toMatchObject({ statusCode: 409, code: 'IDEMPOTENCY_CONFLICT' });

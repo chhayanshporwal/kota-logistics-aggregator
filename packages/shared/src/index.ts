@@ -75,7 +75,7 @@ export const WALLET_LEDGER_CATEGORIES = [
   'PAYMENT_GATEWAY',
   'SHIPMENT_BOOKING',
   'BOOKING_REVERSAL',
-  'BOOKING_REFUND',
+  'CANCELLATION_REFUND',
   'WEIGHT_DISCREPANCY',
   'RTO_CHARGE',
   'COD_REMITTANCE',
@@ -226,6 +226,12 @@ export interface WalletTopupResponseDto {
 
 // ── Milestone 2 DTOs: Shipments & Booking ──────────────
 
+export interface PaymentConfirmationDto {
+  gatewayOrderId: string;
+  gatewayPaymentId: string;
+  gatewaySignature: string;
+}
+
 export interface CreateShipmentRequestDto {
   carrierCode: string;
   serviceType: ServiceType;
@@ -234,13 +240,22 @@ export interface CreateShipmentRequestDto {
   codAmountInr?: number;
   declaredValueInr: number;
   ewayBillNo?: string;
-  deadWeightKg: number;
+  weightKg: number;
   dimensionsCm?: DimensionsCm;
   shipmentType: ShipmentType;
   origin: AddressInfo;
   destination: AddressInfo;
-  paymentMethod?: 'WALLET' | 'GATEWAY_STUB';
-  paymentToken?: string;
+  paymentConfirmation?: PaymentConfirmationDto;
+}
+
+export interface TrackingEventDto {
+  id: string;
+  canonicalStatus: CanonicalStatus;
+  rawCarrierStatus: string;
+  location: string | null;
+  remarks: string | null;
+  eventTimestamp: string;
+  source: 'WEBHOOK' | 'POLL' | 'HUB_SCAN';
 }
 
 export interface ShipmentDto {
@@ -272,10 +287,27 @@ export interface ShipmentDto {
   labelUrl: string | null;
   createdAt: string;
   updatedAt: string;
+  trackingEvents?: TrackingEventDto[];
+}
+
+export interface CreateShipmentResponseDto {
+  shipment: ShipmentDto;
+  wallet: WalletDto | null;
+  idempotentReplay: boolean;
+}
+
+export interface ShipmentListResponseDto {
+  shipments: ShipmentDto[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
 }
 
 export interface ShipmentCancelResponseDto {
   shipment: ShipmentDto;
   refundedInr: string;
-  wallet: WalletDto | null;
+  wallet: WalletDto;
 }

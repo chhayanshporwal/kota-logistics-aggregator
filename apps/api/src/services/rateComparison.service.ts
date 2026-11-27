@@ -190,12 +190,12 @@ export function addBusinessDaysIso(startDate: Date, businessDays: number): strin
   return date.toISOString().slice(0, 10);
 }
 
-type CarrierWithConfigAndCards = Carrier & {
+export type CarrierWithConfigAndCards = Carrier & {
   config: CarrierConfig | null;
   rateCards: RateCard[];
 };
 
-function buildWeightRules(carrier: CarrierWithConfigAndCards): CarrierWeightRules {
+export function buildWeightRules(carrier: CarrierWithConfigAndCards): CarrierWeightRules {
   const cfg = carrier.config!;
   return {
     volumetricDivisor: cfg.volumetricDivisor,
@@ -252,7 +252,10 @@ function getRateCardQuotes(
   return { quotes };
 }
 
-function resolveAdapter(carrier: CarrierWithConfigAndCards, registry?: CarrierRegistry): ICarrierAdapter | null {
+export function resolveCarrierAdapter(
+  carrier: CarrierWithConfigAndCards,
+  registry?: CarrierRegistry,
+): ICarrierAdapter | null {
   if (registry?.has(carrier.code)) {
     return registry.get(carrier.code);
   }
@@ -300,7 +303,7 @@ async function fetchCarrierQuotes(
     };
   }
 
-  const adapter = resolveAdapter(carrier, options.registry);
+  const adapter = resolveCarrierAdapter(carrier, options.registry);
   if (!adapter) {
     if (carrier.integrationMode === 'HYBRID') {
       const fallback = getRateCardQuotes(
@@ -655,5 +658,85 @@ export async function compareRates(
     options,
     skippedCarriers,
     warnings,
+  };
+}
+
+export interface BookingQuoteLookupResult {
+  carrier: CarrierWithConfigAndCards;
+  adapter: ICarrierAdapter | null;
+  quote: CarrierQuote;
+  pricing: DynamicPriceBreakdown;
+}
+
+/**
+ * Resolves a single active carrier + serviceType quote and server-side dynamic pricing
+ * for shipment booking, reusing the exact rate-comparison engine rules.
+ */
+export async function getAuthoritativeQuoteForBooking(params: {
+  carrierCode: string;
+  serviceType: CarrierQuote['serviceType'];
+  originPincode: string;
+  destinationPincode: string;
+  weightKg: number;
+  dimensionsCm?: DimensionsCm;
+  paymentMode: PaymentMode;
+  declaredValueInr: number;
+  codAmountInr: number;
+  shipmentType: ValidatedRateCompareInput['shipmentType'];
+  userRole: UserRole;
+  registry?: CarrierRegistry;
+  timeoutMs?: number;
+}): Promise<BookingQuoteLookupResult> {
+  const code = params.carrierCode.trim().toUpperCase();
+  const carrier = await prisma.carrier.findUnique({
+    where: { code },
+    include: { config: true, rateCards: true },
+  });
+
+  if (!carrier || !carrier.isActive || !carrier.config) {
+    throw new Error(`Carrier ${code} is not active or configured`);
+  }
+
+  const zone = resolveZone(params.originPincode, params.destinationPincode);
+  const res = await fetchCarrierQuotes(
+    carrier,
+    {
+      originPincode: params.originPincode,
+      destinationPincode: params.destinationPincode,
+      zone,
+      weightKg: params.weightKg,
+      dimensionsCm: params.dimensionsCm,
+      paymentMode: params.paymentMode,
+      declaredValueInr: params.declaredValueInr,
+      shipmentType: params.shipmentType,
+    },
+    {
+      registry: params.registry,
+      timeoutMs: params.timeoutMs ?? DEFAULT_CARRIER_TIMEOUT_MS,
+    },
+  );
+
+  if (res.skippedReason || res.quotes.length === 0) {
+    throw new Error(res.skippedReason || `Carrier ${code} is not serviceable for this route`);
+  }
+
+  const quote = res.quotes.find((q) => q.serviceType === params.serviceType);
+  if (!quote) {
+    throw new Error(
+      `Service type ${params.serviceType} is unavailable for carrier ${code} on this route`,
+    );
+  }
+
+  const pricing = computeDynamicCarrierPricing(quote, carrier.config, {
+    userRole: params.userRole,
+    paymentMode: params.paymentMode,
+    codAmountInr: params.codAmountInr,
+  });
+
+  return {
+    carrier,
+    adapter: resolveCarrierAdapter(carrier, params.registry),
+    quote,
+    pricing,
   };
 }
