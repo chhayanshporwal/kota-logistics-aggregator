@@ -278,13 +278,18 @@ export interface ShipmentDto {
   declaredWeightKg: string;
   dimensionsJson: DimensionsCm | null;
   chargeableWeightKg: string;
+  actualHubWeightKg: string | null;
   carrierCostInr: string;
+  codFeeInr: string | null;
   customerPriceInr: string;
   gstInr: string;
   passThroughEdd: string | null;
   routingCode: string | null;
   canonicalStatus: CanonicalStatus;
   labelUrl: string | null;
+  parentShipmentId: string | null;
+  isExternalReturn: boolean;
+  externalLabelRef: string | null;
   createdAt: string;
   updatedAt: string;
   trackingEvents?: TrackingEventDto[];
@@ -310,4 +315,108 @@ export interface ShipmentCancelResponseDto {
   shipment: ShipmentDto;
   refundedInr: string;
   wallet: WalletDto;
+}
+
+// ── Milestone 3 DTOs: Tracking, Hub, Discrepancy & NDR ─
+
+export const DISCREPANCY_STATUSES = [
+  'OPEN',
+  'ACCEPTED',
+  'DISPUTED',
+  'RESOLVED_UPHELD',
+  'RESOLVED_WAIVED',
+] as const;
+export type DiscrepancyStatus = (typeof DISCREPANCY_STATUSES)[number];
+
+export const NOTIFICATION_TYPES = [
+  'WEIGHT_DISCREPANCY',
+  'NDR_OPEN',
+  'WEBHOOK_DLQ',
+  'RTO_CHARGED',
+] as const;
+export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+
+export const NDR_ACTIONS = ['PENDING', 'REATTEMPT', 'RTO'] as const;
+export type NdrAction = (typeof NDR_ACTIONS)[number];
+
+export interface PublicTrackingDto {
+  orderNumber: string;
+  awbNumber: string | null;
+  carrierCode: string;
+  carrierName: string;
+  serviceType: ServiceType;
+  direction: ShipmentDirection;
+  canonicalStatus: CanonicalStatus;
+  passThroughEdd: string | null;
+  originCity: string;
+  originState: string;
+  destinationCity: string;
+  destinationState: string;
+  currentLocation: string | null;
+  trackingEvents: TrackingEventDto[];
+  updatedAt: string;
+}
+
+export interface WeightDiscrepancyDto {
+  id: string;
+  shipmentId: string;
+  orderNumber: string;
+  awbNumber: string | null;
+  userId: string;
+  declaredWeightKg: string;
+  actualWeightKg: string;
+  declaredChargeableKg: string;
+  actualChargeableKg: string;
+  differentialInr: string;
+  status: DiscrepancyStatus;
+  disputeDeadlineAt: string;
+  disputeReason: string | null;
+  resolutionNotes: string | null;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NotificationDto {
+  id: string;
+  userId: string | null;
+  targetRole: UserRole | null;
+  type: NotificationType;
+  title: string;
+  message: string;
+  referenceId: string | null;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface HubManifestDto {
+  id: string;
+  manifestCode: string;
+  carrierId: string;
+  carrierCode: string;
+  carrierName: string;
+  hubOperatorId: string;
+  parcelCount: number;
+  pickupToken: string | null;
+  manifestPdfUrl: string | null;
+  handedOverAt: string | null;
+  createdAt: string;
+}
+
+export interface NdrCaseDto {
+  id: string;
+  shipmentId: string;
+  orderNumber: string;
+  awbNumber: string | null;
+  carrierCode: string;
+  carrierName: string;
+  reasonCode: string;
+  attemptCount: number;
+  actionTaken: NdrAction;
+  updatedPhone: string | null;
+  updatedInstructions: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
 }

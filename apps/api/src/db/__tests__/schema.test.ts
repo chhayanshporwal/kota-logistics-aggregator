@@ -11,6 +11,8 @@ import {
   NdrAction,
   WalletTxnType,
   TrackingSource,
+  DiscrepancyStatus,
+  NotificationType,
 } from '@prisma/client';
 
 describe('Prisma Schema Validation', () => {
@@ -86,9 +88,25 @@ describe('Prisma Schema Validation', () => {
     expect(Object.values(TrackingSource)).toEqual(['WEBHOOK', 'POLL', 'HUB_SCAN']);
   });
 
+  it('defines weight discrepancy and notification enums', () => {
+    expect(Object.values(DiscrepancyStatus)).toEqual([
+      'OPEN',
+      'ACCEPTED',
+      'DISPUTED',
+      'RESOLVED_UPHELD',
+      'RESOLVED_WAIVED',
+    ]);
+    expect(Object.values(NotificationType)).toEqual([
+      'WEIGHT_DISCREPANCY',
+      'NDR_OPEN',
+      'WEBHOOK_DLQ',
+      'RTO_CHARGED',
+    ]);
+  });
+
   // ── Model existence ──────────────────────────────────
 
-  it('exposes all 14 data models (13 SRS tables + manifest_shipments join)', () => {
+  it('exposes all 16 data models (13 SRS tables + manifest_shipments + weight_discrepancies + notifications)', () => {
     const expected = [
       'User',
       'VendorProfile',
@@ -104,6 +122,8 @@ describe('Prisma Schema Validation', () => {
       'WalletLedger',
       'CodRemittance',
       'AuditLog',
+      'WeightDiscrepancy',
+      'Notification',
     ];
     const models = Object.values(Prisma.ModelName);
     for (const name of expected) {
@@ -116,9 +136,30 @@ describe('Prisma Schema Validation', () => {
 
   it('uses Decimal (not Float) for all currency fields on Shipment', () => {
     const shipment = Prisma.dmmf.datamodel.models.find((m) => m.name === 'Shipment');
-    const currencyFields = ['carrierCostInr', 'customerPriceInr', 'gstInr', 'declaredValue', 'codAmount'];
+    const currencyFields = [
+      'carrierCostInr',
+      'codFeeInr',
+      'customerPriceInr',
+      'gstInr',
+      'declaredValue',
+      'codAmount',
+    ];
     for (const name of currencyFields) {
       const field = shipment!.fields.find((f) => f.name === name);
+      expect(field?.type, `${name} must be Decimal`).toBe('Decimal');
+    }
+  });
+
+  it('uses Decimal for differentialInr and weights on WeightDiscrepancy', () => {
+    const wd = Prisma.dmmf.datamodel.models.find((m) => m.name === 'WeightDiscrepancy');
+    for (const name of [
+      'differentialInr',
+      'declaredWeightKg',
+      'actualWeightKg',
+      'declaredChargeableKg',
+      'actualChargeableKg',
+    ]) {
+      const field = wd!.fields.find((f) => f.name === name);
       expect(field?.type, `${name} must be Decimal`).toBe('Decimal');
     }
   });

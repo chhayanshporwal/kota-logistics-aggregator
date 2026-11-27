@@ -112,6 +112,21 @@ enum ServiceType {
   SURFACE
 }
 
+enum DiscrepancyStatus {
+  OPEN
+  ACCEPTED
+  DISPUTED
+  RESOLVED_UPHELD
+  RESOLVED_WAIVED
+}
+
+enum NotificationType {
+  WEIGHT_DISCREPANCY
+  NDR_OPEN
+  WEBHOOK_DLQ
+  RTO_CHARGED
+}
+
 // ── Models ─────────────────────────────────────────────
 
 model User {
@@ -126,13 +141,16 @@ model User {
   createdAt    DateTime  @default(now()) @map("created_at")
   updatedAt    DateTime  @updatedAt @map("updated_at")
 
-  vendorProfile   VendorProfile?
-  wallet          Wallet?
-  shipments       Shipment[]
-  verifiedVendors VendorProfile[] @relation("VerifiedBy")
-  hubManifests    HubManifest[]
-  configUpdates   CarrierConfig[] @relation("ConfigUpdatedBy")
-  codRemittances  CodRemittance[]
+  vendorProfile         VendorProfile?
+  wallet                Wallet?
+  shipments             Shipment[]
+  verifiedVendors       VendorProfile[]     @relation("VerifiedBy")
+  hubManifests          HubManifest[]
+  configUpdates         CarrierConfig[]     @relation("ConfigUpdatedBy")
+  codRemittances        CodRemittance[]
+  weightDiscrepancies   WeightDiscrepancy[] @relation("DiscrepancyUser")
+  resolvedDiscrepancies WeightDiscrepancy[] @relation("DiscrepancyResolver")
+  notifications         Notification[]
 
   @@map("users")
 }
@@ -242,6 +260,7 @@ model Shipment {
   chargeableWeightKg Decimal          @map("chargeable_weight_kg") @db.Decimal(10, 3)
   actualHubWeightKg  Decimal?         @map("actual_hub_weight_kg") @db.Decimal(10, 3)
   carrierCostInr     Decimal          @map("carrier_cost_inr") @db.Decimal(12, 2)
+  codFeeInr          Decimal?         @map("cod_fee_inr") @db.Decimal(12, 2)
   customerPriceInr   Decimal          @map("customer_price_inr") @db.Decimal(12, 2)
   gstInr             Decimal          @map("gst_inr") @db.Decimal(12, 2)
   passThroughEdd     String?          @map("pass_through_edd")
@@ -250,20 +269,25 @@ model Shipment {
   labelUrl           String?          @map("label_url")
   idempotencyKey     String?          @map("idempotency_key")
   parentShipmentId   String?          @map("parent_shipment_id") @db.Uuid
+  isExternalReturn   Boolean          @default(false) @map("is_external_return")
+  externalLabelRef   String?          @map("external_label_ref")
+  lastTrackedAt      DateTime?        @map("last_tracked_at")
   createdAt          DateTime         @default(now()) @map("created_at")
   updatedAt          DateTime         @updatedAt @map("updated_at")
 
-  user             User              @relation(fields: [userId], references: [id])
-  carrier          Carrier           @relation(fields: [carrierId], references: [id])
-  parentShipment   Shipment?         @relation("ReverseReturn", fields: [parentShipmentId], references: [id])
-  reverseShipments Shipment[]        @relation("ReverseReturn")
-  trackingEvents   TrackingEvent[]
-  ndrCases         NdrCase[]
-  manifests        ManifestShipment[]
+  user              User               @relation(fields: [userId], references: [id])
+  carrier           Carrier            @relation(fields: [carrierId], references: [id])
+  parentShipment    Shipment?          @relation("ReverseReturn", fields: [parentShipmentId], references: [id])
+  reverseShipments  Shipment[]         @relation("ReverseReturn")
+  trackingEvents    TrackingEvent[]
+  ndrCases          NdrCase[]
+  manifests         ManifestShipment[]
+  weightDiscrepancy WeightDiscrepancy?
 
   @@unique([userId, idempotencyKey])
   @@index([awbNumber])
   @@index([canonicalStatus])
+  @@index([lastTrackedAt])
   @@map("shipments")
 }
 
@@ -291,6 +315,7 @@ model NdrCase {
   reasonCode          String    @map("reason_code")
   attemptCount        Int       @default(1) @map("attempt_count")
   actionTaken         NdrAction @default(PENDING) @map("action_taken")
+  updatedPhone        String?   @map("updated_phone")
   updatedInstructions String?   @map("updated_instructions") @db.Text
   resolvedAt          DateTime? @map("resolved_at")
   createdAt           DateTime  @default(now()) @map("created_at")
@@ -307,6 +332,7 @@ model HubManifest {
   carrierId      String    @map("carrier_id") @db.Uuid
   hubOperatorId  String    @map("hub_operator_id") @db.Uuid
   parcelCount    Int       @map("parcel_count")
+  pickupToken    String?   @map("pickup_token")
   manifestPdfUrl String?   @map("manifest_pdf_url")
   handedOverAt   DateTime? @map("handed_over_at")
   createdAt      DateTime  @default(now()) @map("created_at")
@@ -393,4 +419,48 @@ model AuditLog {
 
   @@index([entityType, entityId])
   @@map("audit_logs")
+}
+
+model WeightDiscrepancy {
+  id                   String            @id @default(uuid()) @db.Uuid
+  shipmentId           String            @unique @map("shipment_id") @db.Uuid
+  userId               String            @map("user_id") @db.Uuid
+  declaredWeightKg     Decimal           @map("declared_weight_kg") @db.Decimal(10, 3)
+  actualWeightKg       Decimal           @map("actual_weight_kg") @db.Decimal(10, 3)
+  declaredChargeableKg Decimal           @map("declared_chargeable_kg") @db.Decimal(10, 3)
+  actualChargeableKg   Decimal           @map("actual_chargeable_kg") @db.Decimal(10, 3)
+  differentialInr      Decimal           @map("differential_inr") @db.Decimal(12, 2)
+  status               DiscrepancyStatus @default(OPEN)
+  disputeDeadlineAt    DateTime          @map("dispute_deadline_at")
+  disputeReason        String?           @map("dispute_reason") @db.Text
+  resolutionNotes      String?           @map("resolution_notes") @db.Text
+  resolvedBy           String?           @map("resolved_by") @db.Uuid
+  resolvedAt           DateTime?         @map("resolved_at")
+  createdAt            DateTime          @default(now()) @map("created_at")
+  updatedAt            DateTime          @updatedAt @map("updated_at")
+
+  shipment Shipment @relation(fields: [shipmentId], references: [id])
+  user     User     @relation("DiscrepancyUser", fields: [userId], references: [id])
+  resolver User?    @relation("DiscrepancyResolver", fields: [resolvedBy], references: [id])
+
+  @@index([userId, status])
+  @@map("weight_discrepancies")
+}
+
+model Notification {
+  id          String           @id @default(uuid()) @db.Uuid
+  userId      String?          @map("user_id") @db.Uuid
+  targetRole  UserRole?        @map("target_role")
+  type        NotificationType
+  title       String
+  message     String           @db.Text
+  referenceId String?          @map("reference_id")
+  isRead      Boolean          @default(false) @map("is_read")
+  createdAt   DateTime         @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([userId, isRead])
+  @@index([targetRole, isRead])
+  @@map("notifications")
 }

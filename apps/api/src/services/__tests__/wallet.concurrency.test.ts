@@ -1,7 +1,14 @@
 import bcrypt from 'bcryptjs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { prisma } from '../../db/prisma';
-import { creditWallet, debitWallet, WalletError } from '../wallet.service';
+import {
+  creditWallet,
+  debitWallet,
+  holdWalletAmount,
+  releaseWalletHold,
+  settleWalletHold,
+  WalletError,
+} from '../wallet.service';
 
 describe('ACID Wallet Ledger Concurrency & Idempotency', () => {
   const createdUserIds: string[] = [];
@@ -235,5 +242,99 @@ describe('ACID Wallet Ledger Concurrency & Idempotency', () => {
     const dbWallet = await prisma.wallet.findUniqueOrThrow({ where: { id: walletId } });
     expect(dbWallet.balanceInr.toFixed(2)).toBe('400.00');
     expect(await prisma.walletLedger.count({ where: { walletId } })).toBe(0);
+  });
+
+  it('places hold, settles atomically without double-penalizing availableBalance, and deduplicates concurrent settle calls', async () => {
+    const { userId, walletId } = await createTestUserWithWallet({ balanceInr: '500.00' });
+
+    const held = await holdWalletAmount({ userId, amountInr: 120.5 });
+    expect(held.balanceInr).toBe('500.00');
+    expect(held.holdAmountInr).toBe('120.50');
+    expect(held.availableBalanceInr).toBe('379.50');
+
+    const settleKey = `wd:${userId}:MCA-2026-001`;
+    const settleResults = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        settleWalletHold({
+          userId,
+          amountInr: 120.5,
+          category: 'WEIGHT_DISCREPANCY',
+          idempotencyKey: settleKey,
+          referenceId: 'MCA-2026-001',
+        }),
+      ),
+    );
+
+    expect(settleResults.filter((r) => !r.idempotentReplay)).toHaveLength(1);
+    expect(settleResults.filter((r) => r.idempotentReplay)).toHaveLength(4);
+    expect(new Set(settleResults.map((r) => r.ledgerEntry.id)).size).toBe(1);
+
+    const dbWallet = await prisma.wallet.findUniqueOrThrow({ where: { id: walletId } });
+    expect(dbWallet.balanceInr.toFixed(2)).toBe('379.50');
+    expect(dbWallet.holdAmountInr.toFixed(2)).toBe('0.00');
+
+    const ledgerRows = await prisma.walletLedger.findMany({ where: { walletId } });
+    expect(ledgerRows).toHaveLength(1);
+    expect(ledgerRows[0].category).toBe('WEIGHT_DISCREPANCY');
+    expect(ledgerRows[0].referenceId).toBe('MCA-2026-001');
+    expect(ledgerRows[0].balanceAfterInr.toFixed(2)).toBe('379.50');
+  });
+
+  it('releases wallet hold and rejects over-release with 409 HOLD_INSUFFICIENT', async () => {
+    const { userId } = await createTestUserWithWallet({ balanceInr: '200.00' });
+
+    await holdWalletAmount({ userId, amountInr: 50 });
+    await expect(releaseWalletHold({ userId, amountInr: 60 })).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'HOLD_INSUFFICIENT',
+    });
+
+    const released = await releaseWalletHold({ userId, amountInr: 50 });
+    expect(released.holdAmountInr).toBe('0.00');
+    expect(released.availableBalanceInr).toBe('200.00');
+  });
+
+  it('permits allowNegative only on WEIGHT_DISCREPANCY / RTO_CHARGE and auto-offsets on next top-up', async () => {
+    const { userId } = await createTestUserWithWallet({ balanceInr: '20.00' });
+
+    await expect(
+      debitWallet({
+        userId,
+        amountInr: 100,
+        category: 'SHIPMENT_BOOKING',
+        idempotencyKey: `booking:${userId}:neg-forbidden`,
+        allowNegative: true,
+      }),
+    ).rejects.toMatchObject({ statusCode: 400, code: 'ALLOW_NEGATIVE_NOT_PERMITTED' });
+
+    const rtoDebit = await debitWallet({
+      userId,
+      amountInr: 75,
+      category: 'RTO_CHARGE',
+      idempotencyKey: `rto:${userId}:MCA-2026-002`,
+      referenceId: 'MCA-2026-002',
+      allowNegative: true,
+    });
+    expect(rtoDebit.wallet.balanceInr).toBe('-55.00');
+    expect(rtoDebit.wallet.availableBalanceInr).toBe('-55.00');
+
+    // Negative balance naturally blocks new voluntary bookings
+    await expect(
+      debitWallet({
+        userId,
+        amountInr: 10,
+        category: 'SHIPMENT_BOOKING',
+        idempotencyKey: `booking:${userId}:blocked-neg`,
+      }),
+    ).rejects.toMatchObject({ statusCode: 402, code: 'INSUFFICIENT_BALANCE' });
+
+    // Next top-up auto-offsets the negative balance
+    const topup = await creditWallet({
+      userId,
+      amountInr: 100,
+      category: 'WALLET_TOPUP',
+      idempotencyKey: `topup:${userId}:offset`,
+    });
+    expect(topup.wallet.balanceInr).toBe('45.00');
   });
 });

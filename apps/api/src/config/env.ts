@@ -70,4 +70,22 @@ export const env = {
     }
     throw new Error('Missing required environment variable: PAYMENT_STUB_SECRET');
   },
+  get redisUrl(): string {
+    return process.env.REDIS_URL || 'redis://localhost:6380';
+  },
+  get enableWorkers(): boolean {
+    if (process.env.ENABLE_WORKERS === 'true') return true;
+    if (process.env.ENABLE_WORKERS === 'false') return false;
+    if (process.env.VITEST === 'true' || process.env.NODE_ENV === 'test') return false;
+    return true;
+  },
+  get weightDiscrepancyToleranceKg(): number {
+    return parsePositiveOrZero(process.env.WEIGHT_DISCREPANCY_TOLERANCE_KG, 0.05);
+  },
+  get trackingStaleHours(): number {
+    return parsePositiveOrZero(process.env.TRACKING_STALE_HOURS, 12);
+  },
+  get trackCacheTtlSec(): number {
+    return parsePositiveOrZero(process.env.TRACK_CACHE_TTL_SEC, 30);
+  },
 };
