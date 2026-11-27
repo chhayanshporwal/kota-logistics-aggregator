@@ -1,0 +1,392 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ── Enums ──────────────────────────────────────────────
+
+enum UserRole {
+  SUPER_ADMIN
+  HUB_OPERATOR
+  VENDOR
+  RETAIL_CUSTOMER
+  GUEST
+}
+
+enum KycStatus {
+  UNVERIFIED
+  KYC_SUBMITTED
+  APPROVED
+  REJECTED
+}
+
+/// 15 canonical shipment statuses per SRS Section 3.5
+enum CanonicalStatus {
+  BOOKED
+  LABEL_GENERATED
+  PICKUP_SCHEDULED
+  RECEIVED_AT_HUB
+  HANDED_OVER_TO_CARRIER
+  IN_TRANSIT
+  OUT_FOR_DELIVERY
+  DELIVERED
+  NDR_OPEN
+  RTO_INITIATED
+  RTO_IN_TRANSIT
+  RTO_RECEIVED_AT_HUB
+  RTO_DELIVERED_TO_VENDOR
+  CANCELLED
+  LOST_OR_DAMAGED
+}
+
+enum IntegrationMode {
+  API
+  RATE_CARD
+  HYBRID
+}
+
+enum CarrierSegment {
+  PARCEL
+  INTL
+  B2B
+}
+
+enum ShipmentDirection {
+  FORWARD
+  REVERSE
+}
+
+enum FulfillmentMode {
+  PICKUP
+  HUB_DROP
+}
+
+enum PaymentMode {
+  PREPAID
+  COD
+}
+
+enum MarkupType {
+  FLAT
+  PCT
+}
+
+enum TrackingSource {
+  WEBHOOK
+  POLL
+  HUB_SCAN
+}
+
+enum WalletTxnType {
+  CREDIT
+  DEBIT
+}
+
+enum NdrAction {
+  PENDING
+  REATTEMPT
+  RTO
+}
+
+enum RemittanceStatus {
+  PENDING
+  PROCESSING
+  PAID
+  FAILED
+}
+
+enum RateZone {
+  LOCAL
+  ZONAL
+  METRO
+  ROI
+  SPECIAL
+}
+
+enum ServiceType {
+  AIR
+  SURFACE
+}
+
+// ── Models ─────────────────────────────────────────────
+
+model User {
+  id           String    @id @default(uuid()) @db.Uuid
+  role         UserRole
+  name         String
+  email        String    @unique
+  phone        String    @unique
+  passwordHash String    @map("password_hash")
+  kycStatus    KycStatus @default(UNVERIFIED) @map("kyc_status")
+  isActive     Boolean   @default(true) @map("is_active")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  vendorProfile   VendorProfile?
+  wallet          Wallet?
+  shipments       Shipment[]
+  verifiedVendors VendorProfile[] @relation("VerifiedBy")
+  hubManifests    HubManifest[]
+  configUpdates   CarrierConfig[] @relation("ConfigUpdatedBy")
+  codRemittances  CodRemittance[]
+
+  @@map("users")
+}
+
+model VendorProfile {
+  id                String   @id @default(uuid()) @db.Uuid
+  userId            String   @unique @map("user_id") @db.Uuid
+  businessName      String   @map("business_name")
+  gstin             String?
+  pan               String
+  bankAccountEnc    String   @map("bank_account_enc")
+  ifsc              String
+  pickupAddressJson Json     @map("pickup_address_json")
+  kycDocsJson       Json?    @map("kyc_docs_json")
+  verifiedBy        String?  @map("verified_by") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  user     User  @relation(fields: [userId], references: [id])
+  verifier User? @relation("VerifiedBy", fields: [verifiedBy], references: [id])
+
+  @@map("vendor_profiles")
+}
+
+model Carrier {
+  id              String          @id @default(uuid()) @db.Uuid
+  code            String          @unique
+  name            String
+  segment         CarrierSegment
+  integrationMode IntegrationMode @map("integration_mode")
+  isActive        Boolean         @default(true) @map("is_active")
+  isPresetDefault Boolean         @default(true) @map("is_preset_default")
+  credentialsEnc  String?         @map("credentials_enc") @db.Text
+  createdAt       DateTime        @default(now()) @map("created_at")
+  updatedAt       DateTime        @updatedAt @map("updated_at")
+
+  config       CarrierConfig?
+  rateCards    RateCard[]
+  shipments    Shipment[]
+  hubManifests HubManifest[]
+
+  @@map("carriers")
+}
+
+model CarrierConfig {
+  id                String     @id @default(uuid()) @db.Uuid
+  carrierId         String     @unique @map("carrier_id") @db.Uuid
+  volumetricDivisor Int        @map("volumetric_divisor")
+  minWeightKg       Decimal    @map("min_weight_kg") @db.Decimal(10, 3)
+  weightSlabKg      Decimal    @map("weight_slab_kg") @db.Decimal(10, 3)
+  markupType        MarkupType @map("markup_type")
+  retailMarkup      Decimal    @map("retail_markup") @db.Decimal(12, 2)
+  vendorMarkup      Decimal    @map("vendor_markup") @db.Decimal(12, 2)
+  hubHandlingFee    Decimal    @map("hub_handling_fee") @db.Decimal(12, 2)
+  codFeePct         Decimal    @map("cod_fee_pct") @db.Decimal(5, 2)
+  codFeeMin         Decimal    @map("cod_fee_min") @db.Decimal(12, 2)
+  carrierRemitDays  Int        @map("carrier_remit_days")
+  vendorPayoutDays  Int        @map("vendor_payout_days")
+  rtoChargePct      Decimal    @map("rto_charge_pct") @db.Decimal(5, 2)
+  liabilityCapInr   Decimal    @map("liability_cap_inr") @db.Decimal(12, 2)
+  claimWindowDays   Int        @map("claim_window_days")
+  disputeWindowHrs  Int        @map("dispute_window_hrs")
+  updatedBy         String?    @map("updated_by") @db.Uuid
+  updatedAt         DateTime   @updatedAt @map("updated_at")
+
+  carrier Carrier @relation(fields: [carrierId], references: [id])
+  updater User?   @relation("ConfigUpdatedBy", fields: [updatedBy], references: [id])
+
+  @@map("carrier_configs")
+}
+
+model RateCard {
+  id               String      @id @default(uuid()) @db.Uuid
+  carrierId        String      @map("carrier_id") @db.Uuid
+  zone             RateZone
+  serviceType      ServiceType @map("service_type")
+  baseWeightKg     Decimal     @map("base_weight_kg") @db.Decimal(10, 3)
+  baseRateInr      Decimal     @map("base_rate_inr") @db.Decimal(12, 2)
+  addlSlabRateInr  Decimal     @map("addl_slab_rate_inr") @db.Decimal(12, 2)
+  fuelSurchargePct Decimal     @map("fuel_surcharge_pct") @db.Decimal(5, 2)
+  eddMinDays       Int         @map("edd_min_days")
+  eddMaxDays       Int         @map("edd_max_days")
+  createdAt        DateTime    @default(now()) @map("created_at")
+
+  carrier Carrier @relation(fields: [carrierId], references: [id])
+
+  @@map("rate_cards")
+}
+
+model Shipment {
+  id                 String           @id @default(uuid()) @db.Uuid
+  orderNumber        String           @unique @map("order_number")
+  userId             String           @map("user_id") @db.Uuid
+  carrierId          String           @map("carrier_id") @db.Uuid
+  awbNumber          String?          @map("awb_number")
+  direction          ShipmentDirection @default(FORWARD)
+  fulfillmentMode    FulfillmentMode  @map("fulfillment_mode")
+  paymentMode        PaymentMode      @map("payment_mode")
+  codAmount          Decimal?         @map("cod_amount") @db.Decimal(12, 2)
+  declaredValue      Decimal          @map("declared_value") @db.Decimal(12, 2)
+  ewayBillNo         String?          @map("eway_bill_no")
+  originJson         Json             @map("origin_json")
+  destJson           Json             @map("dest_json")
+  declaredWeightKg   Decimal          @map("declared_weight_kg") @db.Decimal(10, 3)
+  dimensionsJson     Json?            @map("dimensions_json")
+  chargeableWeightKg Decimal          @map("chargeable_weight_kg") @db.Decimal(10, 3)
+  actualHubWeightKg  Decimal?         @map("actual_hub_weight_kg") @db.Decimal(10, 3)
+  carrierCostInr     Decimal          @map("carrier_cost_inr") @db.Decimal(12, 2)
+  customerPriceInr   Decimal          @map("customer_price_inr") @db.Decimal(12, 2)
+  gstInr             Decimal          @map("gst_inr") @db.Decimal(12, 2)
+  passThroughEdd     String?          @map("pass_through_edd")
+  canonicalStatus    CanonicalStatus  @default(BOOKED) @map("canonical_status")
+  labelUrl           String?          @map("label_url")
+  parentShipmentId   String?          @map("parent_shipment_id") @db.Uuid
+  createdAt          DateTime         @default(now()) @map("created_at")
+  updatedAt          DateTime         @updatedAt @map("updated_at")
+
+  user             User              @relation(fields: [userId], references: [id])
+  carrier          Carrier           @relation(fields: [carrierId], references: [id])
+  parentShipment   Shipment?         @relation("ReverseReturn", fields: [parentShipmentId], references: [id])
+  reverseShipments Shipment[]        @relation("ReverseReturn")
+  trackingEvents   TrackingEvent[]
+  ndrCases         NdrCase[]
+  manifests        ManifestShipment[]
+
+  @@index([awbNumber])
+  @@index([canonicalStatus])
+  @@map("shipments")
+}
+
+model TrackingEvent {
+  id               String          @id @default(uuid()) @db.Uuid
+  shipmentId       String          @map("shipment_id") @db.Uuid
+  canonicalStatus  CanonicalStatus @map("canonical_status")
+  rawCarrierStatus String          @map("raw_carrier_status")
+  location         String?
+  remarks          String?
+  eventTimestamp   DateTime        @map("event_timestamp")
+  source           TrackingSource
+  rawPayload       Json?           @map("raw_payload")
+  createdAt        DateTime        @default(now()) @map("created_at")
+
+  shipment Shipment @relation(fields: [shipmentId], references: [id])
+
+  @@unique([shipmentId, rawCarrierStatus, eventTimestamp], name: "tracking_event_idempotency")
+  @@map("tracking_events")
+}
+
+model NdrCase {
+  id                  String    @id @default(uuid()) @db.Uuid
+  shipmentId          String    @map("shipment_id") @db.Uuid
+  reasonCode          String    @map("reason_code")
+  attemptCount        Int       @default(1) @map("attempt_count")
+  actionTaken         NdrAction @default(PENDING) @map("action_taken")
+  updatedInstructions String?   @map("updated_instructions") @db.Text
+  resolvedAt          DateTime? @map("resolved_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  shipment Shipment @relation(fields: [shipmentId], references: [id])
+
+  @@map("ndr_cases")
+}
+
+model HubManifest {
+  id             String    @id @default(uuid()) @db.Uuid
+  manifestCode   String    @unique @map("manifest_code")
+  carrierId      String    @map("carrier_id") @db.Uuid
+  hubOperatorId  String    @map("hub_operator_id") @db.Uuid
+  parcelCount    Int       @map("parcel_count")
+  manifestPdfUrl String?   @map("manifest_pdf_url")
+  handedOverAt   DateTime? @map("handed_over_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  carrier     Carrier            @relation(fields: [carrierId], references: [id])
+  hubOperator User               @relation(fields: [hubOperatorId], references: [id])
+  shipments   ManifestShipment[]
+
+  @@map("hub_manifests")
+}
+
+/// Many-to-many join between hub_manifests and shipments
+model ManifestShipment {
+  id         String @id @default(uuid()) @db.Uuid
+  manifestId String @map("manifest_id") @db.Uuid
+  shipmentId String @map("shipment_id") @db.Uuid
+
+  manifest HubManifest @relation(fields: [manifestId], references: [id])
+  shipment Shipment    @relation(fields: [shipmentId], references: [id])
+
+  @@unique([manifestId, shipmentId])
+  @@map("manifest_shipments")
+}
+
+model Wallet {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @unique @map("user_id") @db.Uuid
+  balanceInr     Decimal  @default(0) @map("balance_inr") @db.Decimal(12, 2)
+  holdAmountInr  Decimal  @default(0) @map("hold_amount_inr") @db.Decimal(12, 2)
+  creditLimitInr Decimal  @default(0) @map("credit_limit_inr") @db.Decimal(12, 2)
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  user   User           @relation(fields: [userId], references: [id])
+  ledger WalletLedger[]
+
+  @@map("wallets")
+}
+
+/// Append-only immutable financial ledger — never mutate or delete rows
+model WalletLedger {
+  id              String        @id @default(uuid()) @db.Uuid
+  walletId        String        @map("wallet_id") @db.Uuid
+  txnType         WalletTxnType @map("txn_type")
+  category        String
+  amountInr       Decimal       @map("amount_inr") @db.Decimal(12, 2)
+  balanceAfterInr Decimal       @map("balance_after_inr") @db.Decimal(12, 2)
+  idempotencyKey  String        @unique @map("idempotency_key")
+  referenceId     String?       @map("reference_id")
+  createdAt       DateTime      @default(now()) @map("created_at")
+
+  wallet Wallet @relation(fields: [walletId], references: [id])
+
+  @@map("wallet_ledger")
+}
+
+model CodRemittance {
+  id            String           @id @default(uuid()) @db.Uuid
+  vendorId      String           @map("vendor_id") @db.Uuid
+  batchCode     String           @map("batch_code")
+  totalCodInr   Decimal          @map("total_cod_inr") @db.Decimal(12, 2)
+  deductionsInr Decimal          @map("deductions_inr") @db.Decimal(12, 2)
+  netPayableInr Decimal          @map("net_payable_inr") @db.Decimal(12, 2)
+  status        RemittanceStatus @default(PENDING)
+  utrNumber     String?          @map("utr_number")
+  paidAt        DateTime?        @map("paid_at")
+  createdAt     DateTime         @default(now()) @map("created_at")
+
+  vendor User @relation(fields: [vendorId], references: [id])
+
+  @@map("cod_remittances")
+}
+
+/// Immutable admin & compliance trail — never mutate or delete rows
+model AuditLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  actorId      String   @map("actor_id")
+  entityType   String   @map("entity_type")
+  entityId     String   @map("entity_id")
+  action       String
+  oldValueJson Json?    @map("old_value_json")
+  newValueJson Json?    @map("new_value_json")
+  ipAddress    String?  @map("ip_address")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}

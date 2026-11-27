@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   postgres:
     image: postgres:16-alpine
@@ -9,7 +7,7 @@ services:
       POSTGRES_USER: mca_user
       POSTGRES_PASSWORD: mca_pass
     ports:
-      - '5432:5432'
+      - '5433:5432'
     volumes:
       - postgres_data:/var/lib/postgresql/data
 
@@ -17,7 +15,7 @@ services:
     image: redis:7-alpine
     container_name: mca-redis
     ports:
-      - '6379:6379'
+      - '6380:6379'
 
 volumes:
   postgres_data:

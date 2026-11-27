@@ -9,11 +9,13 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "db:migrate": "prisma migrate dev",
-    "db:seed": "tsx prisma/seed.ts"
+    "db:migrate": "node --env-file-if-exists=../../.env --env-file-if-exists=.env -e \"require('child_process').execFileSync('npx',['prisma','migrate','dev',...process.argv.slice(1)],{stdio:'inherit',shell:true})\"",
+    "db:generate": "prisma generate",
+    "db:seed": "node --env-file-if-exists=../../.env --env-file-if-exists=.env -e \"require('child_process').execFileSync('npx',['tsx','prisma/seed.ts',...process.argv.slice(1)],{stdio:'inherit',shell:true})\""
   },
   "dependencies": {
     "@mca/shared": "*",
+    "@prisma/client": "^6.19.0",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.0",
@@ -28,6 +30,7 @@
     "@types/express": "^5.0.0",
     "@types/jsonwebtoken": "^9.0.7",
     "@types/supertest": "^6.0.2",
+    "prisma": "^6.19.0",
     "supertest": "^7.0.0",
     "tsx": "^4.19.0",
     "vitest": "^2.1.0"
