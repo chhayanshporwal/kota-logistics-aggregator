@@ -25,4 +25,10 @@ export const env = {
   get jwtRefreshExpiresIn(): string {
     return process.env.JWT_REFRESH_EXPIRES_IN || '7d';
   },
+  get mockMode(): boolean {
+    return process.env.MOCK_MODE !== 'false';
+  },
+  get mockWebhookSecret(): string {
+    return process.env.MOCK_WEBHOOK_SECRET || 'mca-mock-webhook-secret';
+  },
 };
