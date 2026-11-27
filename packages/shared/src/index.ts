@@ -50,19 +50,197 @@ export const SHIPMENT_TYPES = ['DOCUMENT', 'PARCEL', 'B2B_FREIGHT'] as const;
 export type ShipmentType = (typeof SHIPMENT_TYPES)[number];
 
 /** Shipment directions */
-export type ShipmentDirection = 'FORWARD' | 'REVERSE';
+export const SHIPMENT_DIRECTIONS = ['FORWARD', 'REVERSE'] as const;
+export type ShipmentDirection = (typeof SHIPMENT_DIRECTIONS)[number];
 
 /** Fulfillment modes */
-export type FulfillmentMode = 'PICKUP' | 'HUB_DROP';
+export const FULFILLMENT_MODES = ['PICKUP', 'HUB_DROP'] as const;
+export type FulfillmentMode = (typeof FULFILLMENT_MODES)[number];
 
 /** Payment modes */
-export type PaymentMode = 'PREPAID' | 'COD';
+export const PAYMENT_MODES = ['PREPAID', 'COD'] as const;
+export type PaymentMode = (typeof PAYMENT_MODES)[number];
 
 /** Markup types for platform margin */
 export const MARKUP_TYPES = ['FLAT', 'PCT'] as const;
 export type MarkupType = (typeof MARKUP_TYPES)[number];
 
+/** Wallet transaction types */
+export const WALLET_TXN_TYPES = ['CREDIT', 'DEBIT'] as const;
+export type WalletTxnType = (typeof WALLET_TXN_TYPES)[number];
+
+/** Wallet ledger categories */
+export const WALLET_LEDGER_CATEGORIES = [
+  'TOPUP',
+  'PAYMENT_GATEWAY',
+  'SHIPMENT_BOOKING',
+  'BOOKING_REVERSAL',
+  'BOOKING_REFUND',
+  'WEIGHT_DISCREPANCY',
+  'RTO_CHARGE',
+  'COD_REMITTANCE',
+] as const;
+export type WalletLedgerCategory = (typeof WALLET_LEDGER_CATEGORIES)[number];
+
+/** Smart routing tags per SRS FR-RATE-06 */
+export const RATE_SMART_TAGS = ['Cheapest', 'Fastest', 'Recommended'] as const;
+export type RateSmartTag = (typeof RATE_SMART_TAGS)[number];
+
 /** Vendor KYC status per SRS FR-AUTH-03 */
 export type KycStatus = 'UNVERIFIED' | 'KYC_SUBMITTED' | 'APPROVED' | 'REJECTED';
 
 export * from './carrier';
+
+import type { AddressInfo, DimensionsCm } from './carrier';
+
+// ── Milestone 2 DTOs: Rate Comparison ──────────────────
+
+export interface RateCompareRequestDto {
+  originPin: string;
+  destPin: string;
+  deadWeightKg: number;
+  dimensionsCm?: DimensionsCm;
+  paymentMode: PaymentMode;
+  declaredValueInr: number;
+  codAmountInr?: number;
+  shipmentType: ShipmentType;
+}
+
+export interface RateComparisonOptionDto {
+  carrierId: string;
+  carrierCode: string;
+  carrierName: string;
+  segment: CarrierSegment;
+  integrationMode: IntegrationMode;
+  rateSource: 'API' | 'RATE_CARD';
+  serviceType: ServiceType;
+  serviceName: string;
+  zone: RateZone;
+  chargeableWeightKg: number;
+  baseFreightInr: number;
+  fuelSurchargeInr: number;
+  carrierCostInr: number;
+  codFeeInr: number;
+  hubHandlingFeeInr: number;
+  platformMarkupInr: number;
+  subtotalInr: number;
+  gstRatePct: number;
+  gstInr: number;
+  finalPriceInr: number;
+  eddMinDays: number;
+  eddMaxDays: number;
+  passThroughEdd: string;
+  tags: RateSmartTag[];
+  recommendedScore: number;
+}
+
+export interface RateComparisonFailureDto {
+  carrierCode: string;
+  carrierName: string;
+  reason: string;
+}
+
+export interface RateCompareResponseDto {
+  pricingTier: 'RETAIL' | 'VENDOR';
+  zone: RateZone;
+  options: RateComparisonOptionDto[];
+  unavailableCarriers: RateComparisonFailureDto[];
+}
+
+// ── Milestone 2 DTOs: Wallet & Ledger ──────────────────
+
+export interface WalletDto {
+  id: string;
+  userId: string;
+  balanceInr: string;
+  holdAmountInr: string;
+  creditLimitInr: string;
+  availableBalanceInr: string;
+  updatedAt: string;
+}
+
+export interface WalletLedgerEntryDto {
+  id: string;
+  walletId: string;
+  txnType: WalletTxnType;
+  category: string;
+  amountInr: string;
+  balanceAfterInr: string;
+  idempotencyKey: string;
+  referenceId: string | null;
+  createdAt: string;
+}
+
+export interface WalletSummaryResponseDto {
+  wallet: WalletDto;
+  ledger: WalletLedgerEntryDto[];
+}
+
+export interface WalletTopupRequestDto {
+  amountInr: number;
+  gatewayProvider?: 'RAZORPAY_STUB' | 'CASHFREE_STUB';
+  paymentToken?: string;
+}
+
+export interface WalletTopupResponseDto {
+  wallet: WalletDto;
+  ledgerEntry: WalletLedgerEntryDto;
+  gatewayTransactionId: string;
+  replayed: boolean;
+}
+
+// ── Milestone 2 DTOs: Shipments & Booking ──────────────
+
+export interface CreateShipmentRequestDto {
+  carrierCode: string;
+  serviceType: ServiceType;
+  fulfillmentMode: FulfillmentMode;
+  paymentMode: PaymentMode;
+  codAmountInr?: number;
+  declaredValueInr: number;
+  ewayBillNo?: string;
+  deadWeightKg: number;
+  dimensionsCm?: DimensionsCm;
+  shipmentType: ShipmentType;
+  origin: AddressInfo;
+  destination: AddressInfo;
+  paymentMethod?: 'WALLET' | 'GATEWAY_STUB';
+  paymentToken?: string;
+}
+
+export interface ShipmentDto {
+  id: string;
+  orderNumber: string;
+  userId: string;
+  carrierId: string;
+  carrierCode: string;
+  carrierName: string;
+  awbNumber: string | null;
+  direction: ShipmentDirection;
+  serviceType: ServiceType;
+  fulfillmentMode: FulfillmentMode;
+  paymentMode: PaymentMode;
+  codAmount: string | null;
+  declaredValue: string;
+  ewayBillNo: string | null;
+  originJson: AddressInfo;
+  destJson: AddressInfo;
+  declaredWeightKg: string;
+  dimensionsJson: DimensionsCm | null;
+  chargeableWeightKg: string;
+  carrierCostInr: string;
+  customerPriceInr: string;
+  gstInr: string;
+  passThroughEdd: string | null;
+  routingCode: string | null;
+  canonicalStatus: CanonicalStatus;
+  labelUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ShipmentCancelResponseDto {
+  shipment: ShipmentDto;
+  refundedInr: string;
+  wallet: WalletDto | null;
+}

@@ -1,8 +1,10 @@
 import path from 'path';
 import dotenv from 'dotenv';
 
+const WORKSPACE_ROOT = path.resolve(__dirname, '../../../../');
+
 // Load workspace root .env when invoked directly (e.g., tsx / node dist)
-dotenv.config({ path: path.resolve(__dirname, '../../../../.env') });
+dotenv.config({ path: path.resolve(WORKSPACE_ROOT, '.env') });
 
 function requireEnv(name: string): string {
   const value = process.env[name];
@@ -10,6 +12,12 @@ function requireEnv(name: string): string {
     throw new Error(`Missing required environment variable: ${name}`);
   }
   return value;
+}
+
+function parsePositiveOrZero(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 
 export const env = {
@@ -36,5 +44,20 @@ export const env = {
   },
   get mockWebhookSecret(): string {
     return process.env.MOCK_WEBHOOK_SECRET || 'mca-mock-webhook-secret';
+  },
+  get gstRatePct(): number {
+    return parsePositiveOrZero(process.env.GST_RATE_PCT, 18);
+  },
+  get ewayBillThresholdInr(): number {
+    return parsePositiveOrZero(process.env.EWAY_BILL_THRESHOLD_INR, 50000);
+  },
+  get kotaHubPincode(): string {
+    return process.env.KOTA_HUB_PINCODE || '324005';
+  },
+  get storageProvider(): string {
+    return process.env.STORAGE_PROVIDER || 'local';
+  },
+  get storageLocalPath(): string {
+    return path.resolve(WORKSPACE_ROOT, process.env.STORAGE_LOCAL_PATH || './uploads');
   },
 };

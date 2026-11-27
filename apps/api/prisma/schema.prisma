@@ -229,6 +229,7 @@ model Shipment {
   carrierId          String           @map("carrier_id") @db.Uuid
   awbNumber          String?          @map("awb_number")
   direction          ShipmentDirection @default(FORWARD)
+  serviceType        ServiceType      @default(SURFACE) @map("service_type")
   fulfillmentMode    FulfillmentMode  @map("fulfillment_mode")
   paymentMode        PaymentMode      @map("payment_mode")
   codAmount          Decimal?         @map("cod_amount") @db.Decimal(12, 2)
@@ -244,8 +245,10 @@ model Shipment {
   customerPriceInr   Decimal          @map("customer_price_inr") @db.Decimal(12, 2)
   gstInr             Decimal          @map("gst_inr") @db.Decimal(12, 2)
   passThroughEdd     String?          @map("pass_through_edd")
+  routingCode        String?          @map("routing_code")
   canonicalStatus    CanonicalStatus  @default(BOOKED) @map("canonical_status")
   labelUrl           String?          @map("label_url")
+  idempotencyKey     String?          @map("idempotency_key")
   parentShipmentId   String?          @map("parent_shipment_id") @db.Uuid
   createdAt          DateTime         @default(now()) @map("created_at")
   updatedAt          DateTime         @updatedAt @map("updated_at")
@@ -258,6 +261,7 @@ model Shipment {
   ndrCases         NdrCase[]
   manifests        ManifestShipment[]
 
+  @@unique([userId, idempotencyKey])
   @@index([awbNumber])
   @@index([canonicalStatus])
   @@map("shipments")
