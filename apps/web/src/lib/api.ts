@@ -1,4 +1,6 @@
 import type {
+  AdminAnalyticsOverviewDto,
+  AnalyticsWindow,
   CanonicalStatus,
   CarrierCodSettlementImportResultDto,
   CarrierSegment,
@@ -852,4 +854,42 @@ export async function adjudicateAdminClaim(
     method: 'POST',
     body: JSON.stringify(payload),
   });
+}
+
+// ── Milestone 4 Admin Analytics & KYC APIs ─────────────
+
+export async function fetchAdminAnalyticsOverview(
+  window: AnalyticsWindow,
+): Promise<AdminAnalyticsOverviewDto> {
+  const qs = new URLSearchParams({ window });
+  return apiFetch<AdminAnalyticsOverviewDto>(`/api/v1/admin/analytics/overview?${qs.toString()}`);
+}
+
+export async function downloadAdminAnalyticsCsv(
+  type: 'shipments' | 'reconciliation' | 'gst',
+  window: AnalyticsWindow,
+): Promise<{ blob: Blob; filename: string }> {
+  const qs = new URLSearchParams({ type, window });
+  const res = await fetchWithAuthRetry(`/api/v1/admin/analytics/export?${qs.toString()}`);
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] ?? `${type}-${window}.csv`;
+  const blob = await res.blob();
+  return { blob, filename };
+}
+
+export async function updateAdminVendorKyc(
+  vendorUserId: string,
+  payload: { decision: 'APPROVE' | 'REJECT'; notes?: string },
+): Promise<{ userId: string; kycStatus: KycStatus }> {
+  return apiFetch<{ userId: string; kycStatus: KycStatus }>(
+    `/api/v1/admin/vendors/${vendorUserId}/kyc`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+  );
 }

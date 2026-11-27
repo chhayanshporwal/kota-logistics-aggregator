@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/Button';
 interface AdminHeaderProps {
   user: AuthUser | null;
   onSignOut: () => void;
-  activeNav?: 'carriers' | 'discrepancies' | 'remittances' | 'claims';
+  activeNav?: 'analytics' | 'carriers' | 'discrepancies' | 'remittances' | 'claims';
 }
 
 export function AdminHeader({ user, onSignOut, activeNav = 'carriers' }: AdminHeaderProps) {
@@ -34,8 +34,18 @@ export function AdminHeader({ user, onSignOut, activeNav = 'carriers' }: AdminHe
 
           <nav aria-label="Admin sections" className="flex flex-wrap items-center gap-1 text-xs font-medium">
             <Link
+              href="/admin/analytics"
+              className={`rounded-md px-2 py-1.5 transition-colors ${
+                activeNav === 'analytics'
+                  ? 'bg-primary/10 text-primary'
+                  : 'text-muted-foreground hover:bg-surface-muted hover:text-foreground'
+              }`}
+            >
+              Analytics
+            </Link>
+            <Link
               href="/admin/carriers"
-              className={`rounded-md px-2.5 py-1.5 transition-colors ${
+              className={`rounded-md px-2 py-1.5 transition-colors ${
                 activeNav === 'carriers'
                   ? 'bg-primary/10 text-primary'
                   : 'text-muted-foreground hover:bg-surface-muted hover:text-foreground'
@@ -45,7 +55,7 @@ export function AdminHeader({ user, onSignOut, activeNav = 'carriers' }: AdminHe
             </Link>
             <Link
               href="/admin/remittances"
-              className={`rounded-md px-2.5 py-1.5 transition-colors ${
+              className={`rounded-md px-2 py-1.5 transition-colors ${
                 activeNav === 'remittances'
                   ? 'bg-primary/10 text-primary'
                   : 'text-muted-foreground hover:bg-surface-muted hover:text-foreground'
@@ -55,7 +65,7 @@ export function AdminHeader({ user, onSignOut, activeNav = 'carriers' }: AdminHe
             </Link>
             <Link
               href="/admin/claims"
-              className={`rounded-md px-2.5 py-1.5 transition-colors ${
+              className={`rounded-md px-2 py-1.5 transition-colors ${
                 activeNav === 'claims'
                   ? 'bg-primary/10 text-primary'
                   : 'text-muted-foreground hover:bg-surface-muted hover:text-foreground'
@@ -65,17 +75,17 @@ export function AdminHeader({ user, onSignOut, activeNav = 'carriers' }: AdminHe
             </Link>
             <Link
               href="/admin/discrepancies"
-              className={`rounded-md px-2.5 py-1.5 transition-colors ${
+              className={`rounded-md px-2 py-1.5 transition-colors ${
                 activeNav === 'discrepancies'
                   ? 'bg-primary/10 text-primary'
                   : 'text-muted-foreground hover:bg-surface-muted hover:text-foreground'
               }`}
             >
-              Weight Disputes
+              Disputes
             </Link>
             <Link
               href="/hub"
-              className="rounded-md px-2.5 py-1.5 text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground"
+              className="rounded-md px-2 py-1.5 text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground"
             >
               Hub Console
             </Link>

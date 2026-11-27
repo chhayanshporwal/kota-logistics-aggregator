@@ -658,7 +658,7 @@ export interface BulkBookingJobListResponseDto {
 export interface AdminKpiSummaryDto {
   window: AnalyticsWindow;
   totalShipments: number;
-  activeInTransit: number;
+  activeInTransitCount: number;
   deliveredCount: number;
   deliveredPct: number;
   rtoCount: number;
@@ -673,14 +673,15 @@ export interface CarrierPerformanceRowDto {
   carrierCode: string;
   carrierName: string;
   segment: CarrierSegment;
+  isActive: boolean;
   orderVolume: number;
   deliveredCount: number;
-  rtoCount: number;
-  failedLostCount: number;
   deliverySuccessPct: number;
+  rtoCount: number;
   rtoPct: number;
-  avgDeliveryDays: number | null;
-  avgPassThroughSlaDays: number | null;
+  lostOrDamagedCount: number;
+  avgDeliveryHours: number | null;
+  avgSlaHours: number | null;
   grossRevenueInr: string;
   netMarginInr: string;
 }
@@ -692,9 +693,9 @@ export interface AdminExceptionQueueDto {
     awbNumber: string | null;
     carrierCode: string;
     canonicalStatus: CanonicalStatus;
-    hoursSinceLastScan: number;
+    hoursStuck: number;
   }>;
-  openDiscrepancies: Array<{
+  openWeightDisputes: Array<{
     id: string;
     shipmentId: string;
     orderNumber: string;
@@ -721,6 +722,7 @@ export interface AdminExceptionQueueDto {
     codAmountInr: string;
     deliveredAt: string;
     vendorPayoutDays: number;
+    daysOverdue: number;
   }>;
 }
 

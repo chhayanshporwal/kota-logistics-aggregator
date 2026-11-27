@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import multer from 'multer';
 import { env } from './config/env';
 import { authRouter } from './routes/auth.routes';
+import { adminAnalyticsRouter } from './routes/adminAnalytics.routes';
 import { adminCarriersRouter } from './routes/adminCarriers.routes';
 import { adminClaimsRouter, claimsRouter } from './routes/claims.routes';
 import {
@@ -46,6 +47,7 @@ app.get('/health', (_req, res) => {
 });
 
 app.use('/api/v1/auth', authRouter);
+app.use('/api/v1/admin', adminAnalyticsRouter);
 app.use('/api/v1/admin/carriers', adminCarriersRouter);
 app.use('/api/v1/admin/claims', adminClaimsRouter);
 app.use('/api/v1/admin/discrepancies', adminDiscrepanciesRouter);
