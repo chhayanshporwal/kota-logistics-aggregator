@@ -345,6 +345,7 @@ export interface PublicTrackingDto {
   carrierCode: string;
   carrierName: string;
   serviceType: ServiceType;
+  fulfillmentMode: FulfillmentMode;
   direction: ShipmentDirection;
   canonicalStatus: CanonicalStatus;
   passThroughEdd: string | null;
@@ -353,6 +354,7 @@ export interface PublicTrackingDto {
   destinationCity: string;
   destinationState: string;
   currentLocation: string | null;
+  lastTrackedAt: string | null;
   trackingEvents: TrackingEventDto[];
   updatedAt: string;
 }

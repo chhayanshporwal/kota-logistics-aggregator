@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { Calculator, LogIn, PackageCheck, ShieldCheck, UserPlus } from 'lucide-react';
+import { Calculator, LogIn, MapPin, PackageCheck, ShieldCheck, UserPlus } from 'lucide-react';
 
 export default function HomePage() {
   return (
@@ -21,6 +21,13 @@ export default function HomePage() {
           >
             <Calculator className="h-4 w-4" aria-hidden="true" />
             Rate Calculator &amp; Shipping Portal
+          </Link>
+          <Link
+            href="/track"
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-border bg-surface px-4 text-sm font-medium text-foreground hover:bg-surface-muted"
+          >
+            <MapPin className="h-4 w-4 text-primary" aria-hidden="true" />
+            Track a Shipment
           </Link>
           <div className="grid grid-cols-2 gap-3">
             <Link

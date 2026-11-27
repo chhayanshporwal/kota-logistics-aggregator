@@ -153,9 +153,14 @@ export default function LoginPage() {
           <Link href="/register" className="font-medium text-primary hover:underline">
             Create Retail Account
           </Link>
-          <Link href="/portal" className="hover:text-foreground hover:underline">
-            Guest Rate Calculator
-          </Link>
+          <div className="flex items-center gap-3">
+            <Link href="/track" className="hover:text-foreground hover:underline">
+              Track Shipment
+            </Link>
+            <Link href="/portal" className="hover:text-foreground hover:underline">
+              Guest Rate Calculator
+            </Link>
+          </div>
         </div>
       </div>
     </main>

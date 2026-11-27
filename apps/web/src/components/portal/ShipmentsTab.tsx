@@ -1,10 +1,12 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import {
   AlertCircle,
   Ban,
   Download,
+  MapPin,
   Package,
   RefreshCw,
 } from 'lucide-react';
@@ -190,6 +192,13 @@ export function ShipmentsTab({
                 </div>
 
                 <div className="flex flex-wrap gap-2">
+                  <Link
+                    href={`/track/${encodeURIComponent(s.awbNumber ?? s.orderNumber)}`}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-muted"
+                  >
+                    <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                    Track
+                  </Link>
                   {s.labelUrl && (
                     <Button
                       variant="outline"
@@ -262,6 +271,13 @@ export function ShipmentsTab({
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex justify-end gap-2">
+                        <Link
+                          href={`/track/${encodeURIComponent(s.awbNumber ?? s.orderNumber)}`}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-foreground hover:bg-surface-muted"
+                        >
+                          <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                          Track
+                        </Link>
                         {s.labelUrl && (
                           <Button
                             variant="outline"

@@ -8,6 +8,7 @@ import { adminCarriersRouter } from './routes/adminCarriers.routes';
 import { ratesRouter } from './routes/rates.routes';
 import { walletRouter } from './routes/wallet.routes';
 import { shipmentsRouter } from './routes/shipments.routes';
+import { trackRouter } from './routes/track.routes';
 import { webhooksRouter, type RequestWithRawBody } from './routes/webhooks.routes';
 import { authenticate, requireRole } from './middleware/auth';
 
@@ -39,6 +40,7 @@ app.use('/api/v1/admin/carriers', adminCarriersRouter);
 app.use('/api/v1/rates', ratesRouter);
 app.use('/api/v1/wallet', walletRouter);
 app.use('/api/v1/shipments', shipmentsRouter);
+app.use('/api/v1/track', trackRouter);
 app.use('/api/v1/webhooks', webhooksRouter);
 
 // Admin RBAC smoke-check route

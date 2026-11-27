@@ -11,6 +11,7 @@ import type {
   RateCompareRequestDto,
   RateCompareResponseDto,
   RateZone,
+  PublicTrackingDto,
   ServiceType,
   ShipmentCancelResponseDto,
   ShipmentDto,
@@ -409,4 +410,16 @@ export async function downloadShipmentLabelBlob(
   const filename = match?.[1] ?? `label-${id}.pdf`;
   const blob = await res.blob();
   return { blob, filename };
+}
+
+// ── Milestone 3 Public Tracking API ────────────────────
+
+export async function fetchPublicTracking(identifier: string): Promise<PublicTrackingDto> {
+  const res = await fetch(
+    `${API_BASE_URL}/api/v1/track/${encodeURIComponent(identifier.trim())}`,
+  );
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  return (await res.json()) as PublicTrackingDto;
 }
