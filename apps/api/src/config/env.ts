@@ -25,6 +25,12 @@ export const env = {
   get jwtRefreshExpiresIn(): string {
     return process.env.JWT_REFRESH_EXPIRES_IN || '7d';
   },
+  get encryptionKey(): string {
+    return requireEnv('ENCRYPTION_KEY');
+  },
+  get webOrigin(): string {
+    return process.env.WEB_ORIGIN || 'http://localhost:3000';
+  },
   get mockMode(): boolean {
     return process.env.MOCK_MODE !== 'false';
   },

@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import {
   RATE_ZONES,
@@ -338,13 +339,14 @@ export function parseRateCardCsv(csvContent: string): RateCardCsvParseResult {
 }
 
 /**
- * Replaces all rate cards for a carrier inside a single PostgreSQL transaction.
+ * Replaces all rate cards for a carrier inside a PostgreSQL transaction.
  */
 export async function replaceCarrierRateCards(
   carrierId: string,
   rows: ParsedRateCardRow[],
+  txClient?: Prisma.TransactionClient,
 ): Promise<number> {
-  return prisma.$transaction(async (tx) => {
+  const execute = async (tx: Prisma.TransactionClient): Promise<number> => {
     const carrier = await tx.carrier.findUnique({ where: { id: carrierId }, select: { id: true } });
     if (!carrier) {
       throw new Error(`Carrier not found: ${carrierId}`);
@@ -368,5 +370,7 @@ export async function replaceCarrierRateCards(
     });
 
     return result.count;
-  });
+  };
+
+  return txClient ? execute(txClient) : prisma.$transaction(execute);
 }

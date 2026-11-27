@@ -1,20 +1,30 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import multer from 'multer';
+import { env } from './config/env';
 import { authRouter } from './routes/auth.routes';
+import { adminCarriersRouter } from './routes/adminCarriers.routes';
 import { authenticate, requireRole } from './middleware/auth';
 
 const app = express();
 
 app.use(helmet());
-app.use(cors());
-app.use(express.json());
+app.use(
+  cors({
+    origin: env.webOrigin.split(',').map((o) => o.trim()),
+    credentials: true,
+  }),
+);
+app.use(express.json({ limit: '2mb' }));
+app.use(express.text({ type: 'text/csv', limit: '2mb' }));
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
 app.use('/api/v1/auth', authRouter);
+app.use('/api/v1/admin/carriers', adminCarriersRouter);
 
 // Admin RBAC smoke-check route
 app.get('/api/v1/admin/ping', authenticate, requireRole('SUPER_ADMIN'), (req, res) => {
@@ -23,6 +33,14 @@ app.get('/api/v1/admin/ping', authenticate, requireRole('SUPER_ADMIN'), (req, re
 
 // Global error handler
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  if (err instanceof multer.MulterError) {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      res.status(413).json({ error: 'Uploaded file exceeds 2 MB limit' });
+      return;
+    }
+    res.status(400).json({ error: err.message });
+    return;
+  }
   if (err instanceof SyntaxError && 'status' in err && (err as { status?: number }).status === 400) {
     res.status(400).json({ error: 'Invalid JSON payload' });
     return;

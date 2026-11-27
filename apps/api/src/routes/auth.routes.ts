@@ -1,18 +1,13 @@
-import { Router, type NextFunction, type Request, type Response } from 'express';
+import { Router } from 'express';
 import { Prisma } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { prisma } from '../db/prisma';
 import { authenticate } from '../middleware/auth';
+import { wrap } from '../utils/asyncWrap';
 import { signAccessToken, signRefreshToken, verifyRefreshToken } from '../utils/jwt';
 
 const router = Router();
-
-// Express 4 does not forward rejected async handlers automatically
-const wrap =
-  (fn: (req: Request, res: Response, next: NextFunction) => Promise<void>) =>
-  (req: Request, res: Response, next: NextFunction) =>
-    Promise.resolve(fn(req, res, next)).catch(next);
 
 const registerSchema = z.object({
   name: z.string().trim().min(2, 'Name must be at least 2 characters').max(100),
