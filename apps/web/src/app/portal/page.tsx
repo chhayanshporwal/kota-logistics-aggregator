@@ -12,6 +12,7 @@ import type {
   NotificationDto,
   RateComparisonOptionDto,
   ShipmentCancelResponseDto,
+  ShipmentClaimDto,
   ShipmentDto,
   WalletDto,
   WalletLedgerEntryDto,
@@ -21,6 +22,7 @@ import {
   ApiError,
   clearAuthSession,
   fetchDiscrepancies,
+  fetchMyClaims,
   fetchNdrCases,
   fetchNotifications,
   fetchShipments,
@@ -80,6 +82,8 @@ export default function PortalPage() {
   } | null>(null);
   const [remittancesLoading, setRemittancesLoading] = useState(false);
   const [remittancesError, setRemittancesError] = useState<string | null>(null);
+
+  const [claims, setClaims] = useState<ShipmentClaimDto[]>([]);
 
   const [checkoutQuote, setCheckoutQuote] = useState<RateComparisonOptionDto | null>(null);
   const [checkoutQuery, setCheckoutQuery] = useState<RateQuerySnapshot | null>(null);
@@ -176,6 +180,15 @@ export default function PortalPage() {
       );
     } finally {
       setRemittancesLoading(false);
+    }
+  }, []);
+
+  const loadClaims = useCallback(async () => {
+    try {
+      const res = await fetchMyClaims({ page: 1, limit: 25 });
+      setClaims(res.claims);
+    } catch {
+      // Non-blocking: Shipments list still renders if claims fail transiently
     }
   }, []);
 
@@ -334,6 +347,9 @@ export default function PortalPage() {
                   ) {
                     void loadRemittances();
                   }
+                  if (tab.key === 'shipments' && user) {
+                    void loadClaims();
+                  }
                   if (tab.key === 'discrepancies' && user) {
                     void loadDiscrepancies();
                   }
@@ -420,9 +436,19 @@ export default function PortalPage() {
                 isLoading={shipmentsLoading}
                 error={shipmentsError}
                 onStatusFilterChange={handleStatusFilterChange}
-                onRetry={() => void loadShipments(statusFilter)}
+                onRetry={() => {
+                  void loadShipments(statusFilter);
+                  void loadClaims();
+                }}
                 onShipmentCancelled={handleShipmentCancelled}
                 onReturnCreated={handleReturnCreated}
+                claims={claims}
+                onClaimSubmitted={(newClaim) => {
+                  setClaims((prev) => [newClaim, ...prev.filter((c) => c.id !== newClaim.id)]);
+                  setBannerMessage(
+                    `Insurance claim ${newClaim.claimNumber} submitted (Claimed: ₹${newClaim.claimedAmountInr}).`,
+                  );
+                }}
               />
             ) : (
               <div className="rounded-lg border border-border bg-surface p-8 text-center">

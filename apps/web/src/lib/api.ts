@@ -2,6 +2,8 @@ import type {
   CanonicalStatus,
   CarrierCodSettlementImportResultDto,
   CarrierSegment,
+  ClaimReason,
+  ClaimStatus,
   CodRemittanceDto,
   CodRemittanceListResponseDto,
   CodRemittancePreviewDto,
@@ -28,6 +30,8 @@ import type {
   RemittanceStatus,
   ServiceType,
   ShipmentCancelResponseDto,
+  ShipmentClaimDto,
+  ShipmentClaimListResponseDto,
   ShipmentDto,
   ShipmentListResponseDto,
   UserRole,
@@ -789,4 +793,63 @@ export async function downloadAdminRemittanceNeftCsv(
   const filename = match?.[1] ?? `neft-${batchId}.csv`;
   const blob = await res.blob();
   return { blob, filename };
+}
+
+// ── Milestone 4 Insurance Claims APIs ──────────────────
+
+export async function submitShipmentClaimApi(
+  payload: {
+    shipmentId: string;
+    reason: ClaimReason;
+    description: string;
+    claimedAmountInr?: number;
+    evidenceUrls?: string[];
+  },
+  idempotencyKey: string,
+): Promise<{ claim: ShipmentClaimDto; idempotentReplay: boolean }> {
+  return apiFetch<{ claim: ShipmentClaimDto; idempotentReplay: boolean }>('/api/v1/claims', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchMyClaims(params?: {
+  status?: ClaimStatus | '';
+  page?: number;
+  limit?: number;
+}): Promise<ShipmentClaimListResponseDto> {
+  const query = new URLSearchParams();
+  if (params?.status) query.set('status', params.status);
+  if (params?.page) query.set('page', String(params.page));
+  if (params?.limit) query.set('limit', String(params.limit));
+  const qs = query.toString();
+  return apiFetch<ShipmentClaimListResponseDto>(`/api/v1/claims${qs ? `?${qs}` : ''}`);
+}
+
+export async function fetchAdminClaims(params?: {
+  status?: ClaimStatus | '';
+  page?: number;
+  limit?: number;
+}): Promise<ShipmentClaimListResponseDto> {
+  const query = new URLSearchParams();
+  if (params?.status) query.set('status', params.status);
+  if (params?.page) query.set('page', String(params.page));
+  if (params?.limit) query.set('limit', String(params.limit));
+  const qs = query.toString();
+  return apiFetch<ShipmentClaimListResponseDto>(`/api/v1/admin/claims${qs ? `?${qs}` : ''}`);
+}
+
+export async function adjudicateAdminClaim(
+  claimId: string,
+  payload: {
+    decision: 'UNDER_REVIEW' | 'APPROVE' | 'REJECT';
+    approvedAmountInr?: number;
+    adminNotes?: string;
+  },
+): Promise<{ claim: ShipmentClaimDto }> {
+  return apiFetch<{ claim: ShipmentClaimDto }>(`/api/v1/admin/claims/${claimId}/adjudicate`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }

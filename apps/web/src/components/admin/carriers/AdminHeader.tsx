@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/Button';
 interface AdminHeaderProps {
   user: AuthUser | null;
   onSignOut: () => void;
-  activeNav?: 'carriers' | 'discrepancies' | 'remittances';
+  activeNav?: 'carriers' | 'discrepancies' | 'remittances' | 'claims';
 }
 
 export function AdminHeader({ user, onSignOut, activeNav = 'carriers' }: AdminHeaderProps) {
@@ -52,6 +52,16 @@ export function AdminHeader({ user, onSignOut, activeNav = 'carriers' }: AdminHe
               }`}
             >
               Remittances
+            </Link>
+            <Link
+              href="/admin/claims"
+              className={`rounded-md px-2.5 py-1.5 transition-colors ${
+                activeNav === 'claims'
+                  ? 'bg-primary/10 text-primary'
+                  : 'text-muted-foreground hover:bg-surface-muted hover:text-foreground'
+              }`}
+            >
+              Claims
             </Link>
             <Link
               href="/admin/discrepancies"

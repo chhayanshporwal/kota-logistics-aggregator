@@ -327,6 +327,16 @@ describe('Customer & Vendor Portal (/portal)', () => {
           { status: 200 },
         ),
       )
+      // Claims fetch triggered on Shipments tab click
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            claims: [],
+            pagination: { page: 1, limit: 25, total: 0, totalPages: 0 },
+          }),
+          { status: 200 },
+        ),
+      )
       // Label PDF blob download
       .mockResolvedValueOnce(
         new Response(new Blob(['%PDF-1.4 mock'], { type: 'application/pdf' }), {
@@ -488,6 +498,15 @@ describe('Customer & Vendor Portal (/portal)', () => {
         ),
       )
       .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            claims: [],
+            pagination: { page: 1, limit: 25, total: 0, totalPages: 0 },
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
         new Response(new Blob(['%PDF-1.4 mock invoice'], { type: 'application/pdf' }), {
           status: 200,
           headers: {
@@ -514,5 +533,115 @@ describe('Customer & Vendor Portal (/portal)', () => {
     expect(String(invoiceCall![0])).not.toContain('token=');
     expect(new Headers(invoiceCall![1]?.headers).get('Authorization')).toBe('Bearer user-tok');
     expect(revokeObjectUrlSpy).toHaveBeenCalled();
+  });
+
+  it('files an insurance claim on a LOST_OR_DAMAGED shipment from ShipmentsTab with Idempotency-Key', async () => {
+    setAuthSession('user-tok', 'user-ref', {
+      id: 'user-1',
+      role: 'VENDOR',
+      name: 'Kota Traders',
+      email: 'vendor@mca-kota.in',
+      phone: '9829012345',
+      kycStatus: 'APPROVED',
+      isActive: true,
+    });
+
+    const lostShipment = makeShipment({
+      canonicalStatus: 'LOST_OR_DAMAGED',
+      declaredValue: '2500.00',
+    });
+
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ wallet: makeWallet('5000.00') }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            entries: [],
+            pagination: { page: 1, limit: 15, total: 0, totalPages: 0 },
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            shipments: [lostShipment],
+            pagination: { page: 1, limit: 25, total: 1, totalPages: 1 },
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            claims: [],
+            pagination: { page: 1, limit: 25, total: 0, totalPages: 0 },
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            claim: {
+              id: 'clm-1',
+              claimNumber: 'CLM-20261128-ABC123',
+              shipmentId: lostShipment.id,
+              orderNumber: lostShipment.orderNumber,
+              awbNumber: lostShipment.awbNumber,
+              userId: 'user-1',
+              carrierId: 'car-1',
+              carrierCode: 'DTDC',
+              carrierName: 'DTDC',
+              reason: 'LOST',
+              description: 'Lost at Jaipur hub',
+              evidenceUrls: [],
+              declaredValueInr: '2500.00',
+              claimedAmountInr: '1500.00',
+              liabilityCapInr: '1500.00',
+              approvedAmountInr: null,
+              status: 'SUBMITTED',
+              adminNotes: null,
+              reviewedBy: null,
+              reviewedAt: null,
+              paidAt: null,
+              createdAt: '2026-11-28T00:00:00.000Z',
+              updatedAt: '2026-11-28T00:00:00.000Z',
+            },
+            idempotentReplay: false,
+          }),
+          { status: 201 },
+        ),
+      );
+
+    const user = userEvent.setup();
+    render(<PortalPage />);
+
+    await user.click(screen.getByRole('tab', { name: /Shipments/i }));
+    expect(await screen.findAllByText('DTDC-1234567890')).not.toHaveLength(0);
+
+    const fileBtns = screen.getAllByRole('button', { name: /File Claim/i });
+    await user.click(fileBtns[0]);
+
+    const dialog = await screen.findByRole('dialog');
+    const amtInput = within(dialog).getByLabelText(/Claimed Amount/i);
+    await user.clear(amtInput);
+    await user.type(amtInput, '1500');
+    await user.type(within(dialog).getByLabelText(/Incident Description/i), 'Lost at Jaipur hub');
+    await user.click(within(dialog).getByRole('button', { name: /Submit Claim/i }));
+
+    expect(
+      await screen.findByText(/Insurance claim CLM-20261128-ABC123 submitted/i),
+    ).toBeInTheDocument();
+    expect(await screen.findByText('My Insurance Claims')).toBeInTheDocument();
+
+    const claimPost = fetchMock.mock.calls.find(
+      ([url, init]) => String(url).endsWith('/api/v1/claims') && init?.method === 'POST',
+    );
+    expect(claimPost).toBeDefined();
+    expect(new Headers(claimPost![1]?.headers).get('Idempotency-Key')).toBeTruthy();
   });
 });

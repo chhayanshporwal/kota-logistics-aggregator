@@ -587,6 +587,8 @@ export interface ShipmentClaimDto {
   orderNumber: string;
   awbNumber: string | null;
   userId: string;
+  ownerName?: string;
+  ownerEmail?: string;
   carrierId: string;
   carrierCode: string;
   carrierName: string;

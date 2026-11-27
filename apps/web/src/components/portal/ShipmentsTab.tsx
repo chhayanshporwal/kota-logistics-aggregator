@@ -11,12 +11,17 @@ import {
   Package,
   RefreshCw,
   RotateCcw,
+  ShieldAlert,
 } from 'lucide-react';
 import {
   CANONICAL_STATUSES,
+  CLAIM_REASONS,
   type CanonicalStatus,
+  type ClaimReason,
+  type ClaimStatus,
   type CreateShipmentResponseDto,
   type ShipmentCancelResponseDto,
+  type ShipmentClaimDto,
   type ShipmentDto,
 } from '@mca/shared';
 import {
@@ -25,6 +30,7 @@ import {
   createReverseReturnApi,
   downloadShipmentInvoiceBlob,
   downloadShipmentLabelBlob,
+  submitShipmentClaimApi,
 } from '@/lib/api';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -50,6 +56,8 @@ export interface ShipmentsTabProps {
   onRetry: () => void;
   onShipmentCancelled: (res: ShipmentCancelResponseDto) => void;
   onReturnCreated?: (res: CreateShipmentResponseDto) => void;
+  claims?: ShipmentClaimDto[];
+  onClaimSubmitted?: (claim: ShipmentClaimDto) => void;
 }
 
 function statusBadgeVariant(status: CanonicalStatus) {
@@ -75,6 +83,13 @@ function makeReturnIdempotencyKey(): string {
   return `ret-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function claimBadgeVariant(status: ClaimStatus) {
+  if (status === 'PAID' || status === 'APPROVED') return 'success';
+  if (status === 'REJECTED') return 'destructive';
+  if (status === 'UNDER_REVIEW') return 'warning';
+  return 'default';
+}
+
 export function ShipmentsTab({
   shipments,
   statusFilter,
@@ -84,6 +99,8 @@ export function ShipmentsTab({
   onRetry,
   onShipmentCancelled,
   onReturnCreated,
+  claims = [],
+  onClaimSubmitted,
 }: ShipmentsTabProps) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -94,6 +111,16 @@ export function ShipmentsTab({
   const [returnReason, setReturnReason] = useState('');
   const [returnKey, setReturnKey] = useState('');
   const [isReturning, setIsReturning] = useState(false);
+
+  const [claimTarget, setClaimTarget] = useState<ShipmentDto | null>(null);
+  const [claimReason, setClaimReason] = useState<ClaimReason>('LOST');
+  const [claimAmount, setClaimAmount] = useState('');
+  const [claimDescription, setClaimDescription] = useState('');
+  const [claimEvidence, setClaimEvidence] = useState('');
+  const [claimKey, setClaimKey] = useState('');
+  const [isFilingClaim, setIsFilingClaim] = useState(false);
+
+  const claimsByShipment = new Map(claims.map((c) => [c.shipmentId, c]));
 
   async function handleDownloadLabel(shipment: ShipmentDto) {
     setActionError(null);
@@ -153,6 +180,57 @@ export function ShipmentsTab({
     setReturnTarget(shipment);
     setReturnReason('');
     setReturnKey(makeReturnIdempotencyKey());
+  }
+
+  function openClaimDialog(shipment: ShipmentDto) {
+    setActionError(null);
+    setClaimTarget(shipment);
+    setClaimReason('LOST');
+    setClaimAmount(shipment.declaredValue);
+    setClaimDescription('');
+    setClaimEvidence('');
+    setClaimKey(makeReturnIdempotencyKey());
+  }
+
+  async function handleConfirmClaim() {
+    if (!claimTarget) return;
+    const desc = claimDescription.trim();
+    if (desc.length < 5) {
+      setActionError('Please enter a claim description (at least 5 characters).');
+      return;
+    }
+
+    const evidenceUrls = claimEvidence
+      .split(/[\n,]+/)
+      .map((u) => u.trim())
+      .filter(Boolean);
+
+    const parsedAmount = claimAmount.trim() ? Number(claimAmount.trim()) : undefined;
+    if (parsedAmount !== undefined && (!Number.isFinite(parsedAmount) || parsedAmount <= 0)) {
+      setActionError('Claimed amount must be a positive number.');
+      return;
+    }
+
+    setActionError(null);
+    setIsFilingClaim(true);
+    try {
+      const res = await submitShipmentClaimApi(
+        {
+          shipmentId: claimTarget.id,
+          reason: claimReason,
+          description: desc,
+          ...(parsedAmount !== undefined ? { claimedAmountInr: parsedAmount } : {}),
+          ...(evidenceUrls.length > 0 ? { evidenceUrls } : {}),
+        },
+        claimKey || makeReturnIdempotencyKey(),
+      );
+      setClaimTarget(null);
+      onClaimSubmitted?.(res.claim);
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Unable to submit insurance claim.');
+    } finally {
+      setIsFilingClaim(false);
+    }
   }
 
   async function handleConfirmReturn() {
@@ -314,6 +392,21 @@ export function ShipmentsTab({
                       Request Return
                     </Button>
                   )}
+                  {s.canonicalStatus === 'LOST_OR_DAMAGED' &&
+                    (claimsByShipment.has(s.id) ? (
+                      <Badge variant={claimBadgeVariant(claimsByShipment.get(s.id)!.status)}>
+                        Claim: {claimsByShipment.get(s.id)!.status}
+                      </Badge>
+                    ) : (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openClaimDialog(s)}
+                      >
+                        <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                        File Claim
+                      </Button>
+                    ))}
                 </div>
               </li>
             ))}
@@ -414,6 +507,21 @@ export function ShipmentsTab({
                             Request Return
                           </Button>
                         )}
+                        {s.canonicalStatus === 'LOST_OR_DAMAGED' &&
+                          (claimsByShipment.has(s.id) ? (
+                            <Badge variant={claimBadgeVariant(claimsByShipment.get(s.id)!.status)}>
+                              Claim: {claimsByShipment.get(s.id)!.status}
+                            </Badge>
+                          ) : (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openClaimDialog(s)}
+                            >
+                              <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                              File Claim
+                            </Button>
+                          ))}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -464,6 +572,168 @@ export function ShipmentsTab({
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               {isReturning ? 'Booking Return...' : 'Confirm Reverse Pickup'}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+
+      {claims.length > 0 && (
+        <section className="rounded-lg border border-border bg-surface">
+          <div className="border-b border-border px-4 py-3">
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+              <ShieldAlert className="h-4 w-4 text-primary" aria-hidden="true" />
+              My Insurance Claims
+            </h3>
+          </div>
+          <ul className="divide-y divide-border md:hidden">
+            {claims.map((c) => (
+              <li key={c.id} className="space-y-1.5 p-4 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono font-semibold text-foreground">{c.claimNumber}</span>
+                  <Badge variant={claimBadgeVariant(c.status)}>{c.status}</Badge>
+                </div>
+                <p className="text-muted-foreground">
+                  {c.orderNumber} • {c.reason} • Claimed ₹{c.claimedAmountInr}
+                </p>
+                {c.approvedAmountInr && (
+                  <p className="font-semibold text-foreground">
+                    Approved Payout: ₹{c.approvedAmountInr}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+          <div className="hidden md:block">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Claim #</TableHead>
+                  <TableHead>Order / AWB</TableHead>
+                  <TableHead>Reason</TableHead>
+                  <TableHead className="text-right">Claimed</TableHead>
+                  <TableHead className="text-right">Carrier Cap</TableHead>
+                  <TableHead className="text-right">Approved</TableHead>
+                  <TableHead>Status</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {claims.map((c) => (
+                  <TableRow key={c.id}>
+                    <TableCell className="font-mono text-xs font-semibold">{c.claimNumber}</TableCell>
+                    <TableCell className="font-mono text-xs text-muted-foreground">
+                      {c.awbNumber ?? c.orderNumber}
+                    </TableCell>
+                    <TableCell className="text-xs">{c.reason}</TableCell>
+                    <TableCell className="text-right font-mono text-xs">
+                      ₹{c.claimedAmountInr}
+                    </TableCell>
+                    <TableCell className="text-right font-mono text-xs text-muted-foreground">
+                      ₹{c.liabilityCapInr}
+                    </TableCell>
+                    <TableCell className="text-right font-mono text-xs font-semibold">
+                      {c.approvedAmountInr ? `₹${c.approvedAmountInr}` : '—'}
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={claimBadgeVariant(c.status)}>{c.status}</Badge>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </section>
+      )}
+
+      <Dialog
+        open={Boolean(claimTarget)}
+        onClose={() => !isFilingClaim && setClaimTarget(null)}
+        title="File Lost / Damaged Insurance Claim"
+        description={
+          claimTarget
+            ? `Submit a claim for ${claimTarget.awbNumber ?? claimTarget.orderNumber} (${claimTarget.carrierName}, Declared Value ₹${claimTarget.declaredValue}).`
+            : undefined
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="claim-reason" className="block text-xs font-medium text-foreground">
+                Claim Reason
+              </label>
+              <Select
+                id="claim-reason"
+                value={claimReason}
+                onChange={(e) => setClaimReason(e.target.value as ClaimReason)}
+                disabled={isFilingClaim}
+                className="mt-1"
+              >
+                {CLAIM_REASONS.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div>
+              <label htmlFor="claim-amount" className="block text-xs font-medium text-foreground">
+                Claimed Amount (₹)
+              </label>
+              <Input
+                id="claim-amount"
+                type="text"
+                inputMode="decimal"
+                value={claimAmount}
+                onChange={(e) => setClaimAmount(e.target.value)}
+                disabled={isFilingClaim}
+                className="mt-1"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="claim-description" className="block text-xs font-medium text-foreground">
+              Incident Description *
+            </label>
+            <Input
+              id="claim-description"
+              placeholder="Describe parcel loss or damage details"
+              value={claimDescription}
+              onChange={(e) => setClaimDescription(e.target.value)}
+              disabled={isFilingClaim}
+              className="mt-1"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="claim-evidence" className="block text-xs font-medium text-foreground">
+              Evidence URLs (optional, comma-separated)
+            </label>
+            <Input
+              id="claim-evidence"
+              placeholder="https://example.com/photo-1.jpg"
+              value={claimEvidence}
+              onChange={(e) => setClaimEvidence(e.target.value)}
+              disabled={isFilingClaim}
+              className="mt-1"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isFilingClaim}
+              onClick={() => setClaimTarget(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              disabled={isFilingClaim}
+              onClick={() => void handleConfirmClaim()}
+            >
+              <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+              {isFilingClaim ? 'Submitting...' : 'Submit Claim'}
             </Button>
           </div>
         </div>
