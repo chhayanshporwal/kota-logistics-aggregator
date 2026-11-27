@@ -106,7 +106,7 @@ describe('Multi-Role Login & Retail Registration', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
-  it('shows Milestone 3 notice and clears session for HUB_OPERATOR login', async () => {
+  it('routes HUB_OPERATOR to /hub and preserves auth session', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -133,9 +133,8 @@ describe('Multi-Role Login & Retail Registration', () => {
     await user.type(screen.getByLabelText(/^Password$/i), 'Staff@123');
     await user.click(screen.getByRole('button', { name: /Sign In/i }));
 
-    expect(await screen.findByText(/Milestone 3/i)).toBeInTheDocument();
-    expect(mockPush).not.toHaveBeenCalled();
-    expect(getAccessToken()).toBeNull();
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/hub'));
+    expect(getAccessToken()).toBe('hub-tok');
   });
 
   it('validates phone & password on /register and redirects to /portal on success', async () => {

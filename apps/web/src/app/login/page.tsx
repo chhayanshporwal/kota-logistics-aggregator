@@ -38,7 +38,13 @@ export default function LoginPage() {
     try {
       const { user } = await loginUser(identifier.trim(), password);
       if (user.role === 'SUPER_ADMIN') {
-        router.push('/admin/carriers');
+        const nextPath = getSafeNextPath();
+        router.push(nextPath && (nextPath.startsWith('/admin') || nextPath.startsWith('/hub')) ? nextPath : '/admin/carriers');
+        return;
+      }
+      if (user.role === 'HUB_OPERATOR') {
+        const nextPath = getSafeNextPath();
+        router.push(nextPath && nextPath.startsWith('/hub') ? nextPath : '/hub');
         return;
       }
       if (user.role === 'RETAIL_CUSTOMER' || user.role === 'VENDOR') {
@@ -47,9 +53,7 @@ export default function LoginPage() {
         return;
       }
       clearAuthSession();
-      setError(
-        'Kota Hub Operator console (/hub) is scheduled for Milestone 3. Please sign in with a Customer, Vendor, or Super Admin account.',
-      );
+      setError('Unsupported user role for web login.');
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message);

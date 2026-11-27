@@ -3,6 +3,7 @@ import type {
   CarrierSegment,
   CreateShipmentRequestDto,
   CreateShipmentResponseDto,
+  DiscrepancyStatus,
   IntegrationMode,
   KycStatus,
   MarkupType,
@@ -17,10 +18,12 @@ import type {
   ShipmentDto,
   ShipmentListResponseDto,
   UserRole,
+  WalletDto,
   WalletLedgerResponseDto,
   WalletSummaryResponseDto,
   WalletTopupRequestDto,
   WalletTopupResponseDto,
+  WeightDiscrepancyDto,
 } from '@mca/shared';
 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
@@ -422,4 +425,76 @@ export async function fetchPublicTracking(identifier: string): Promise<PublicTra
     throw await parseErrorResponse(res);
   }
   return (await res.json()) as PublicTrackingDto;
+}
+
+// ── Milestone 3 Hub & Discrepancy APIs ─────────────────
+
+export interface InwardScanRequestDto {
+  identifier: string;
+  actualWeightKg: number;
+  lengthCm?: number;
+  widthCm?: number;
+  heightCm?: number;
+}
+
+export interface InwardScanResponseDto {
+  shipment: ShipmentDto;
+  actualChargeableKg: string;
+  discrepancy: WeightDiscrepancyDto | null;
+  wallet: WalletDto | null;
+}
+
+export async function scanHubInward(
+  payload: InwardScanRequestDto,
+): Promise<InwardScanResponseDto> {
+  return apiFetch<InwardScanResponseDto>('/api/v1/hub/scan/inward', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchDiscrepancies(
+  status?: DiscrepancyStatus | '',
+): Promise<WeightDiscrepancyDto[]> {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+  const data = await apiFetch<{ discrepancies: WeightDiscrepancyDto[] }>(
+    `/api/v1/discrepancies${qs}`,
+  );
+  return data.discrepancies;
+}
+
+export async function acceptDiscrepancyApi(
+  id: string,
+): Promise<{ discrepancy: WeightDiscrepancyDto; wallet: WalletDto }> {
+  return apiFetch<{ discrepancy: WeightDiscrepancyDto; wallet: WalletDto }>(
+    `/api/v1/discrepancies/${id}/accept`,
+    { method: 'POST' },
+  );
+}
+
+export async function disputeDiscrepancyApi(
+  id: string,
+  disputeReason: string,
+): Promise<WeightDiscrepancyDto> {
+  const data = await apiFetch<{ discrepancy: WeightDiscrepancyDto }>(
+    `/api/v1/discrepancies/${id}/dispute`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ disputeReason }),
+    },
+  );
+  return data.discrepancy;
+}
+
+export async function resolveAdminDiscrepancyApi(
+  id: string,
+  payload: { decision: 'UPHOLD' | 'WAIVE'; resolutionNotes: string },
+): Promise<{ discrepancy: WeightDiscrepancyDto; wallet: WalletDto }> {
+  return apiFetch<{ discrepancy: WeightDiscrepancyDto; wallet: WalletDto }>(
+    `/api/v1/admin/discrepancies/${id}/resolve`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
 }

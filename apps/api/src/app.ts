@@ -5,6 +5,11 @@ import multer from 'multer';
 import { env } from './config/env';
 import { authRouter } from './routes/auth.routes';
 import { adminCarriersRouter } from './routes/adminCarriers.routes';
+import {
+  adminDiscrepanciesRouter,
+  discrepanciesRouter,
+} from './routes/discrepancies.routes';
+import { hubRouter } from './routes/hub.routes';
 import { ratesRouter } from './routes/rates.routes';
 import { walletRouter } from './routes/wallet.routes';
 import { shipmentsRouter } from './routes/shipments.routes';
@@ -37,6 +42,9 @@ app.get('/health', (_req, res) => {
 
 app.use('/api/v1/auth', authRouter);
 app.use('/api/v1/admin/carriers', adminCarriersRouter);
+app.use('/api/v1/admin/discrepancies', adminDiscrepanciesRouter);
+app.use('/api/v1/discrepancies', discrepanciesRouter);
+app.use('/api/v1/hub', hubRouter);
 app.use('/api/v1/rates', ratesRouter);
 app.use('/api/v1/wallet', walletRouter);
 app.use('/api/v1/shipments', shipmentsRouter);

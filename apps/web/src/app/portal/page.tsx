@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Calculator, Lock, Package, Wallet } from 'lucide-react';
+import { AlertTriangle, Calculator, Lock, Package, Wallet } from 'lucide-react';
 import type {
   CanonicalStatus,
   CreateShipmentResponseDto,
@@ -12,10 +12,12 @@ import type {
   ShipmentDto,
   WalletDto,
   WalletLedgerEntryDto,
+  WeightDiscrepancyDto,
 } from '@mca/shared';
 import {
   ApiError,
   clearAuthSession,
+  fetchDiscrepancies,
   fetchShipments,
   fetchWalletLedger,
   fetchWalletSummary,
@@ -31,9 +33,10 @@ import {
 import { BookingCheckoutDialog } from '@/components/portal/BookingCheckoutDialog';
 import { WalletTab } from '@/components/portal/WalletTab';
 import { ShipmentsTab } from '@/components/portal/ShipmentsTab';
+import { DiscrepanciesPanel } from '@/components/portal/DiscrepanciesPanel';
 import { Skeleton } from '@/components/ui/Skeleton';
 
-type PortalTabKey = 'rates' | 'wallet' | 'shipments';
+type PortalTabKey = 'rates' | 'wallet' | 'shipments' | 'discrepancies';
 
 export default function PortalPage() {
   const router = useRouter();
@@ -53,6 +56,10 @@ export default function PortalPage() {
   const [statusFilter, setStatusFilter] = useState<CanonicalStatus | ''>('');
   const [shipmentsLoading, setShipmentsLoading] = useState(false);
   const [shipmentsError, setShipmentsError] = useState<string | null>(null);
+
+  const [discrepancies, setDiscrepancies] = useState<WeightDiscrepancyDto[]>([]);
+  const [discrepanciesLoading, setDiscrepanciesLoading] = useState(false);
+  const [discrepanciesError, setDiscrepanciesError] = useState<string | null>(null);
 
   const [checkoutQuote, setCheckoutQuote] = useState<RateComparisonOptionDto | null>(null);
   const [checkoutQuery, setCheckoutQuery] = useState<RateQuerySnapshot | null>(null);
@@ -102,6 +109,21 @@ export default function PortalPage() {
     }
   }, []);
 
+  const loadDiscrepancies = useCallback(async () => {
+    setDiscrepanciesLoading(true);
+    setDiscrepanciesError(null);
+    try {
+      const list = await fetchDiscrepancies();
+      setDiscrepancies(list);
+    } catch (err) {
+      setDiscrepanciesError(
+        err instanceof ApiError ? err.message : 'Failed to load weight discrepancies.',
+      );
+    } finally {
+      setDiscrepanciesLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     const token = getAccessToken();
     const stored = getStoredUser();
@@ -112,6 +134,12 @@ export default function PortalPage() {
     }
     setAuthReady(true);
   }, [loadWallet, loadShipments]);
+
+  useEffect(() => {
+    if (user && Number(wallet?.holdAmountInr ?? 0) > 0) {
+      void loadDiscrepancies();
+    }
+  }, [user, wallet?.holdAmountInr, loadDiscrepancies]);
 
   function handleSignOut() {
     clearAuthSession();
@@ -163,7 +191,10 @@ export default function PortalPage() {
     { key: 'rates', label: 'Rate Calculator', icon: Calculator },
     { key: 'wallet', label: 'Wallet & Ledger', icon: Wallet },
     { key: 'shipments', label: 'Shipments', icon: Package },
+    { key: 'discrepancies', label: 'Discrepancies', icon: AlertTriangle },
   ];
+
+  const openHoldCount = discrepancies.filter((d) => d.status === 'OPEN').length;
 
   return (
     <div className="min-h-screen bg-background">
@@ -194,6 +225,26 @@ export default function PortalPage() {
           </div>
         )}
 
+        {user && openHoldCount > 0 && activeTab !== 'discrepancies' && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning-border bg-warning p-3 text-xs font-medium text-warning-foreground"
+          >
+            <span className="inline-flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              You have {openHoldCount} open weight discrepancy{' '}
+              {openHoldCount === 1 ? 'hold' : 'holds'} (₹{wallet?.holdAmountInr} held).
+            </span>
+            <button
+              type="button"
+              onClick={() => setActiveTab('discrepancies')}
+              className="underline hover:opacity-80"
+            >
+              Review &amp; Resolve
+            </button>
+          </div>
+        )}
+
         <div
           role="tablist"
           aria-label="Shipping portal sections"
@@ -209,7 +260,12 @@ export default function PortalPage() {
                 role="tab"
                 id={`tab-${tab.key}`}
                 aria-selected={selected}
-                onClick={() => setActiveTab(tab.key)}
+                onClick={() => {
+                  setActiveTab(tab.key);
+                  if (tab.key === 'discrepancies' && user) {
+                    void loadDiscrepancies();
+                  }
+                }}
                 className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap border-b-2 px-2.5 py-2.5 text-xs font-semibold transition-colors sm:gap-2 sm:px-4 sm:text-sm ${
                   selected
                     ? 'border-primary text-primary'
@@ -294,6 +350,41 @@ export default function PortalPage() {
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
                   Download 4×6 thermal PDF labels or cancel eligible pre-pickup orders.
+                </p>
+                <Link
+                  href="/login?next=/portal"
+                  className="mt-4 inline-flex h-9 items-center rounded-md bg-primary px-4 text-xs font-medium text-primary-foreground hover:opacity-90"
+                >
+                  Sign In to Continue
+                </Link>
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'discrepancies' && (
+          <div role="tabpanel" aria-labelledby="tab-discrepancies">
+            {user ? (
+              <DiscrepanciesPanel
+                discrepancies={discrepancies}
+                isLoading={discrepanciesLoading}
+                error={discrepanciesError}
+                onRetry={() => void loadDiscrepancies()}
+                onUpdated={(updated, nextWallet) => {
+                  setDiscrepancies((prev) =>
+                    prev.map((d) => (d.id === updated.id ? updated : d)),
+                  );
+                  if (nextWallet) {
+                    setWallet(nextWallet);
+                    void loadWallet(1);
+                  }
+                }}
+              />
+            ) : (
+              <div className="rounded-lg border border-border bg-surface p-8 text-center">
+                <Lock className="mx-auto h-8 w-8 text-muted-foreground" aria-hidden="true" />
+                <p className="mt-2 text-sm font-semibold text-foreground">
+                  Sign in to view Weight Discrepancies
                 </p>
                 <Link
                   href="/login?next=/portal"

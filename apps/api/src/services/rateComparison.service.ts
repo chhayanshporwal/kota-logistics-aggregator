@@ -743,3 +743,59 @@ export async function getAuthoritativeQuoteForBooking(params: {
     pricing,
   };
 }
+
+/**
+ * Recomputes a carrier quote + dynamic customer pricing for an existing shipment
+ * (e.g., hub actual weight discrepancy recalculation), reusing the exact rate engine.
+ */
+export async function quoteCarrierServiceForShipment(params: {
+  carrier: CarrierWithConfigAndCards;
+  serviceType: CarrierQuote['serviceType'];
+  originPincode: string;
+  destinationPincode: string;
+  weightKg: number;
+  dimensionsCm?: DimensionsCm;
+  paymentMode: PaymentMode;
+  declaredValueInr: number;
+  codAmountInr: number;
+  userRole: UserRole;
+  registry?: CarrierRegistry;
+  timeoutMs?: number;
+}): Promise<{ quote: CarrierQuote; pricing: DynamicPriceBreakdown }> {
+  const zone = resolveZone(params.originPincode, params.destinationPincode);
+  const shipmentType = params.carrier.segment === 'B2B' ? 'B2B_FREIGHT' : 'PARCEL';
+
+  const res = await fetchCarrierQuotes(
+    params.carrier,
+    {
+      originPincode: params.originPincode,
+      destinationPincode: params.destinationPincode,
+      zone,
+      weightKg: params.weightKg,
+      dimensionsCm: params.dimensionsCm,
+      paymentMode: params.paymentMode,
+      declaredValueInr: params.declaredValueInr,
+      shipmentType,
+    },
+    {
+      registry: params.registry,
+      timeoutMs: params.timeoutMs ?? DEFAULT_CARRIER_TIMEOUT_MS,
+    },
+  );
+
+  const quote = res.quotes.find((q) => q.serviceType === params.serviceType);
+  if (!quote) {
+    throw new Error(
+      res.skippedReason ||
+        `Unable to recompute quote for ${params.carrier.code} (${params.serviceType})`,
+    );
+  }
+
+  const pricing = computeDynamicCarrierPricing(quote, params.carrier.config!, {
+    userRole: params.userRole,
+    paymentMode: params.paymentMode,
+    codAmountInr: params.codAmountInr,
+  });
+
+  return { quote, pricing };
+}
