@@ -2,14 +2,20 @@ import { env } from './config/env';
 import { app } from './app';
 import { prisma } from './db/prisma';
 import { closeRedisConnections } from './queues/redis';
-import { closeBulkQueues, startBulkWorkers } from './queues/bulk.queue';
+import {
+  closeBulkQueues,
+  registerBulkBookingProcessor,
+  startBulkWorkers,
+} from './queues/bulk.queue';
 import { closeTrackingQueues, startTrackingWorkers } from './queues/tracking.queue';
+import { processBulkBookingJob } from './services/bulkBooking.service';
 
 const PORT = process.env.PORT || 4000;
 
 const server = app.listen(PORT, () => {
   console.log(`MCA API running on port ${PORT}`);
   if (env.enableWorkers) {
+    registerBulkBookingProcessor((data) => processBulkBookingJob(data.jobId));
     Promise.all([startTrackingWorkers(), startBulkWorkers()])
       .then(() => {
         console.log('BullMQ tracking & bulk booking workers started');

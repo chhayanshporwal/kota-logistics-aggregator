@@ -6,6 +6,7 @@ import {
   AlertCircle,
   Ban,
   Download,
+  FileSpreadsheet,
   FileText,
   MapPin,
   Package,
@@ -33,6 +34,7 @@ import {
   submitShipmentClaimApi,
 } from '@/lib/api';
 import { Badge } from '@/components/ui/Badge';
+import { BulkCsvUploadDialog } from '@/components/portal/BulkCsvUploadDialog';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { Input } from '@/components/ui/Input';
@@ -58,6 +60,8 @@ export interface ShipmentsTabProps {
   onReturnCreated?: (res: CreateShipmentResponseDto) => void;
   claims?: ShipmentClaimDto[];
   onClaimSubmitted?: (claim: ShipmentClaimDto) => void;
+  canBulkUpload?: boolean;
+  onBulkComplete?: () => void;
 }
 
 function statusBadgeVariant(status: CanonicalStatus) {
@@ -101,7 +105,10 @@ export function ShipmentsTab({
   onReturnCreated,
   claims = [],
   onClaimSubmitted,
+  canBulkUpload = false,
+  onBulkComplete,
 }: ShipmentsTabProps) {
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadingInvoiceId, setDownloadingInvoiceId] = useState<string | null>(null);
@@ -263,7 +270,13 @@ export function ShipmentsTab({
           </p>
         </div>
 
-        <div className="flex w-full items-center gap-2 sm:w-auto">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          {canBulkUpload && (
+            <Button variant="outline" size="sm" onClick={() => setBulkOpen(true)}>
+              <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+              Bulk CSV Upload
+            </Button>
+          )}
           <Select
             aria-label="Filter shipments by status"
             value={statusFilter}
@@ -738,6 +751,14 @@ export function ShipmentsTab({
           </div>
         </div>
       </Dialog>
+
+      {canBulkUpload && (
+        <BulkCsvUploadDialog
+          open={bulkOpen}
+          onClose={() => setBulkOpen(false)}
+          onBulkComplete={onBulkComplete}
+        />
+      )}
     </div>
   );
 }

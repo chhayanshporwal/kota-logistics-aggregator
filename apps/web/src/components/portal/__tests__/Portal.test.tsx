@@ -644,4 +644,165 @@ describe('Customer & Vendor Portal (/portal)', () => {
     expect(claimPost).toBeDefined();
     expect(new Headers(claimPost![1]?.headers).get('Idempotency-Key')).toBeTruthy();
   });
+
+  it('downloads bulk CSV template, uploads CSV with Idempotency-Key, and renders PARTIAL_FAILURE row table', async () => {
+    setAuthSession('user-tok', 'user-ref', {
+      id: 'user-1',
+      role: 'VENDOR',
+      name: 'Kota Traders',
+      email: 'vendor@mca-kota.in',
+      phone: '9829012345',
+      kycStatus: 'APPROVED',
+      isActive: true,
+    });
+
+    const createObjectUrlSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:mock-tpl-url');
+    const revokeObjectUrlSpy = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => undefined);
+
+    const queuedJob = {
+      id: 'bulk-job-1',
+      userId: 'user-1',
+      filename: 'orders.csv',
+      status: 'QUEUED' as const,
+      totalRows: 2,
+      processedRows: 0,
+      successCount: 0,
+      failureCount: 0,
+      createdAt: '2026-11-28T00:00:00.000Z',
+      completedAt: null,
+    };
+
+    const partialDetail = {
+      ...queuedJob,
+      status: 'PARTIAL_FAILURE' as const,
+      processedRows: 2,
+      successCount: 1,
+      failureCount: 1,
+      completedAt: '2026-11-28T00:00:02.000Z',
+      rows: [
+        {
+          id: 'row-1',
+          rowIndex: 1,
+          status: 'BOOKED' as const,
+          shipmentId: 'ship-101',
+          orderNumber: 'MCA-101',
+          awbNumber: 'DTDC-101',
+          errorMessage: null,
+        },
+        {
+          id: 'row-2',
+          rowIndex: 2,
+          status: 'FAILED' as const,
+          shipmentId: null,
+          orderNumber: null,
+          awbNumber: null,
+          errorMessage: 'e-Way Bill required above ₹50,000',
+        },
+      ],
+    };
+
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ wallet: makeWallet('5000.00') }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            entries: [],
+            pagination: { page: 1, limit: 15, total: 0, totalPages: 0 },
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            shipments: [],
+            pagination: { page: 1, limit: 25, total: 0, totalPages: 0 },
+          }),
+          { status: 200 },
+        ),
+      )
+      // Tab click -> fetchMyClaims
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            claims: [],
+            pagination: { page: 1, limit: 25, total: 0, totalPages: 0 },
+          }),
+          { status: 200 },
+        ),
+      )
+      // Dialog open -> fetchBulkBookingJobs
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            jobs: [],
+            pagination: { page: 1, limit: 10, total: 0, totalPages: 0 },
+          }),
+          { status: 200 },
+        ),
+      )
+      // Download CSV Template
+      .mockResolvedValueOnce(
+        new Response(new Blob(['carrierCode,serviceType\r\n'], { type: 'text/csv' }), {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/csv',
+            'Content-Disposition': 'attachment; filename="mca-bulk-booking-template.csv"',
+          },
+        }),
+      )
+      // Upload CSV -> 202
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ job: queuedJob, idempotentReplay: false }), {
+          status: 202,
+        }),
+      )
+      // Reload jobs list + detail
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            jobs: [partialDetail],
+            pagination: { page: 1, limit: 10, total: 1, totalPages: 1 },
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ job: partialDetail }), { status: 200 }));
+
+    const user = userEvent.setup();
+    render(<PortalPage />);
+
+    await user.click(screen.getByRole('tab', { name: /Shipments/i }));
+    await user.click(await screen.findByRole('button', { name: /Bulk CSV Upload/i }));
+
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: /Download CSV Template/i }));
+    await waitFor(() => expect(createObjectUrlSpy).toHaveBeenCalledTimes(1));
+    expect(revokeObjectUrlSpy).toHaveBeenCalled();
+
+    const csvFile = new File(['carrierCode\nDTDC'], 'orders.csv', { type: 'text/csv' });
+    await user.upload(within(dialog).getByLabelText(/Bulk shipments CSV file/i), csvFile);
+    await user.click(within(dialog).getByRole('button', { name: /Upload & Queue Batch/i }));
+
+    expect(
+      await within(dialog).findByText(/Batch orders\.csv queued \(2 rows, status: QUEUED\)/i),
+    ).toBeInTheDocument();
+    expect(await within(dialog).findAllByText('DTDC-101')).not.toHaveLength(0);
+    expect(
+      within(dialog).getAllByText(/e-Way Bill required above ₹50,000/i),
+    ).not.toHaveLength(0);
+
+    const bulkPost = fetchMock.mock.calls.find(
+      ([url, init]) => String(url).endsWith('/api/v1/shipments/bulk') && init?.method === 'POST',
+    );
+    expect(bulkPost).toBeDefined();
+    expect(new Headers(bulkPost![1]?.headers).get('Idempotency-Key')).toBeTruthy();
+  });
 });

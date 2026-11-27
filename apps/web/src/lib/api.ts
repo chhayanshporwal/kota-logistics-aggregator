@@ -1,6 +1,9 @@
 import type {
   AdminAnalyticsOverviewDto,
   AnalyticsWindow,
+  BulkBookingJobDetailDto,
+  BulkBookingJobDto,
+  BulkBookingJobListResponseDto,
   CanonicalStatus,
   CarrierCodSettlementImportResultDto,
   CarrierSegment,
@@ -892,4 +895,45 @@ export async function updateAdminVendorKyc(
       body: JSON.stringify(payload),
     },
   );
+}
+
+// ── Milestone 4 Bulk CSV Booking APIs ──────────────────
+
+export async function downloadBulkTemplateCsv(): Promise<{ blob: Blob; filename: string }> {
+  const res = await fetchWithAuthRetry('/api/v1/shipments/bulk/template');
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] ?? 'mca-bulk-booking-template.csv';
+  const blob = await res.blob();
+  return { blob, filename };
+}
+
+export async function uploadBulkShipmentsCsv(
+  file: File,
+  idempotencyKey: string,
+): Promise<{ job: BulkBookingJobDto; idempotentReplay: boolean }> {
+  const formData = new FormData();
+  formData.append('file', file);
+  return apiFetch<{ job: BulkBookingJobDto; idempotentReplay: boolean }>('/api/v1/shipments/bulk', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
+    body: formData,
+  });
+}
+
+export async function fetchBulkBookingJobs(
+  page = 1,
+  limit = 10,
+): Promise<BulkBookingJobListResponseDto> {
+  const qs = new URLSearchParams({ page: String(page), limit: String(limit) });
+  return apiFetch<BulkBookingJobListResponseDto>(`/api/v1/shipments/bulk?${qs.toString()}`);
+}
+
+export async function fetchBulkBookingJobDetail(
+  jobId: string,
+): Promise<{ job: BulkBookingJobDetailDto }> {
+  return apiFetch<{ job: BulkBookingJobDetailDto }>(`/api/v1/shipments/bulk/${jobId}`);
 }

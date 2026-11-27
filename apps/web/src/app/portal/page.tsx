@@ -449,6 +449,11 @@ export default function PortalPage() {
                     `Insurance claim ${newClaim.claimNumber} submitted (Claimed: ₹${newClaim.claimedAmountInr}).`,
                   );
                 }}
+                canBulkUpload={user.role === 'VENDOR' || user.role === 'SUPER_ADMIN'}
+                onBulkComplete={() => {
+                  void loadShipments(statusFilter);
+                  void loadWallet(1);
+                }}
               />
             ) : (
               <div className="rounded-lg border border-border bg-surface p-8 text-center">
