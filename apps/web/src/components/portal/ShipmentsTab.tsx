@@ -9,20 +9,25 @@ import {
   MapPin,
   Package,
   RefreshCw,
+  RotateCcw,
 } from 'lucide-react';
 import {
   CANONICAL_STATUSES,
   type CanonicalStatus,
+  type CreateShipmentResponseDto,
   type ShipmentCancelResponseDto,
   type ShipmentDto,
 } from '@mca/shared';
 import {
   ApiError,
   cancelShipment,
+  createReverseReturnApi,
   downloadShipmentLabelBlob,
 } from '@/lib/api';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { Dialog } from '@/components/ui/Dialog';
+import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Skeleton } from '@/components/ui/Skeleton';
 import {
@@ -42,6 +47,7 @@ export interface ShipmentsTabProps {
   onStatusFilterChange: (next: CanonicalStatus | '') => void;
   onRetry: () => void;
   onShipmentCancelled: (res: ShipmentCancelResponseDto) => void;
+  onReturnCreated?: (res: CreateShipmentResponseDto) => void;
 }
 
 function statusBadgeVariant(status: CanonicalStatus) {
@@ -56,6 +62,17 @@ function isCancellable(status: CanonicalStatus): boolean {
   return status === 'BOOKED' || status === 'LABEL_GENERATED';
 }
 
+function isReturnEligible(s: ShipmentDto): boolean {
+  return s.direction === 'FORWARD' && s.canonicalStatus === 'DELIVERED';
+}
+
+function makeReturnIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `ret-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export function ShipmentsTab({
   shipments,
   statusFilter,
@@ -64,10 +81,16 @@ export function ShipmentsTab({
   onStatusFilterChange,
   onRetry,
   onShipmentCancelled,
+  onReturnCreated,
 }: ShipmentsTabProps) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+
+  const [returnTarget, setReturnTarget] = useState<ShipmentDto | null>(null);
+  const [returnReason, setReturnReason] = useState('');
+  const [returnKey, setReturnKey] = useState('');
+  const [isReturning, setIsReturning] = useState(false);
 
   async function handleDownloadLabel(shipment: ShipmentDto) {
     setActionError(null);
@@ -99,6 +122,32 @@ export function ShipmentsTab({
       setActionError(err instanceof ApiError ? err.message : 'Unable to cancel shipment.');
     } finally {
       setCancellingId(null);
+    }
+  }
+
+  function openReturnDialog(shipment: ShipmentDto) {
+    setActionError(null);
+    setReturnTarget(shipment);
+    setReturnReason('');
+    setReturnKey(makeReturnIdempotencyKey());
+  }
+
+  async function handleConfirmReturn() {
+    if (!returnTarget) return;
+    setActionError(null);
+    setIsReturning(true);
+    try {
+      const res = await createReverseReturnApi(
+        returnTarget.id,
+        returnKey || makeReturnIdempotencyKey(),
+        returnReason.trim() || undefined,
+      );
+      setReturnTarget(null);
+      onReturnCreated?.(res);
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Unable to book reverse return.');
+    } finally {
+      setIsReturning(false);
     }
   }
 
@@ -221,6 +270,16 @@ export function ShipmentsTab({
                       {cancellingId === s.id ? 'Cancelling...' : 'Cancel & Refund'}
                     </Button>
                   )}
+                  {isReturnEligible(s) && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => openReturnDialog(s)}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      Request Return
+                    </Button>
+                  )}
                 </div>
               </li>
             ))}
@@ -300,6 +359,16 @@ export function ShipmentsTab({
                             {cancellingId === s.id ? 'Cancelling...' : 'Cancel & Refund'}
                           </Button>
                         )}
+                        {isReturnEligible(s) && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => openReturnDialog(s)}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                            Request Return
+                          </Button>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -309,6 +378,51 @@ export function ShipmentsTab({
           </div>
         </div>
       )}
+
+      <Dialog
+        open={Boolean(returnTarget)}
+        onClose={() => !isReturning && setReturnTarget(null)}
+        title="Schedule Reverse Pickup"
+        description={
+          returnTarget
+            ? `Book a reverse pickup from ${returnTarget.destJson.city} back to ${returnTarget.originJson.city} via ${returnTarget.carrierName}.`
+            : undefined
+        }
+      >
+        <div className="space-y-4">
+          <div>
+            <label htmlFor="reverse-return-reason" className="block text-xs font-medium text-foreground">
+              Return Reason (optional)
+            </label>
+            <Input
+              id="reverse-return-reason"
+              placeholder="e.g. Defective item / size exchange"
+              value={returnReason}
+              onChange={(e) => setReturnReason(e.target.value)}
+              disabled={isReturning}
+              className="mt-1.5"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isReturning}
+              onClick={() => setReturnTarget(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              disabled={isReturning}
+              onClick={() => void handleConfirmReturn()}
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              {isReturning ? 'Booking Return...' : 'Confirm Reverse Pickup'}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }

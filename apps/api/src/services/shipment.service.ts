@@ -172,7 +172,7 @@ export function serializeShipment(s: ShipmentWithCarrier): ShipmentDto {
   };
 }
 
-function generateOrderNumber(): string {
+export function generateOrderNumber(): string {
   const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
   const randPart = randomBytes(4).toString('hex').toUpperCase();
   return `MCA-${datePart}-${randPart}`;

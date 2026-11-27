@@ -9,6 +9,9 @@ import type {
   IntegrationMode,
   KycStatus,
   MarkupType,
+  NdrAction,
+  NdrCaseDto,
+  NotificationDto,
   PaymentInitiateRequestDto,
   PaymentInitiateResponseDto,
   PendingHandoverGroupDto,
@@ -547,4 +550,114 @@ export async function downloadManifestPdfBlob(
   const filename = match?.[1] ?? `manifest-${id}.pdf`;
   const blob = await res.blob();
   return { blob, filename };
+}
+
+// ── Milestone 3 NDR, Returns, RTO & Notifications APIs ─
+
+export async function fetchNdrCases(status?: NdrAction | ''): Promise<NdrCaseDto[]> {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+  const data = await apiFetch<{ ndrCases: NdrCaseDto[] }>(`/api/v1/ndr${qs}`);
+  return data.ndrCases;
+}
+
+export async function submitNdrActionApi(
+  id: string,
+  payload: {
+    action: 'REATTEMPT' | 'RTO';
+    updatedPhone?: string;
+    updatedInstructions?: string;
+  },
+): Promise<{ ndrCase: NdrCaseDto; shipmentStatus: CanonicalStatus }> {
+  return apiFetch<{ ndrCase: NdrCaseDto; shipmentStatus: CanonicalStatus }>(
+    `/api/v1/ndr/${id}/action`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function createReverseReturnApi(
+  shipmentId: string,
+  idempotencyKey: string,
+  reason?: string,
+): Promise<CreateShipmentResponseDto> {
+  return apiFetch<CreateShipmentResponseDto>(`/api/v1/shipments/${shipmentId}/return`, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify(reason ? { reason } : {}),
+  });
+}
+
+export interface HubIntakeOptionsDto {
+  carriers: Array<{
+    id: string;
+    code: string;
+    name: string;
+    hubHandlingFeeInr: string;
+  }>;
+  vendors: Array<{
+    id: string;
+    name: string;
+    email: string;
+    businessName: string | null;
+  }>;
+}
+
+export async function fetchHubIntakeOptions(): Promise<HubIntakeOptionsDto> {
+  return apiFetch<HubIntakeOptionsDto>('/api/v1/hub/intake-options');
+}
+
+export async function scanRtoInwardApi(
+  identifier: string,
+): Promise<{ shipment: ShipmentDto; rtoDebitedInr: string | null }> {
+  return apiFetch<{ shipment: ShipmentDto; rtoDebitedInr: string | null }>(
+    '/api/v1/hub/scan/rto-inward',
+    {
+      method: 'POST',
+      body: JSON.stringify({ identifier }),
+    },
+  );
+}
+
+export async function handoverRtoToVendorApi(
+  identifier: string,
+): Promise<{ shipment: ShipmentDto }> {
+  return apiFetch<{ shipment: ShipmentDto }>('/api/v1/hub/scan/rto-handover', {
+    method: 'POST',
+    body: JSON.stringify({ identifier }),
+  });
+}
+
+export async function intakeExternalReturnApi(payload: {
+  vendorUserId: string;
+  carrierId: string;
+  externalAwb: string;
+  actualWeightKg: number;
+  notes?: string;
+}): Promise<{ shipment: ShipmentDto; chargedInr: string; wallet: WalletDto }> {
+  return apiFetch<{ shipment: ShipmentDto; chargedInr: string; wallet: WalletDto }>(
+    '/api/v1/hub/returns/external',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function fetchNotifications(): Promise<{
+  notifications: NotificationDto[];
+  unreadCount: number;
+}> {
+  return apiFetch<{ notifications: NotificationDto[]; unreadCount: number }>(
+    '/api/v1/notifications',
+  );
+}
+
+export async function markNotificationReadApi(id: string): Promise<NotificationDto> {
+  const data = await apiFetch<{ notification: NotificationDto }>(
+    `/api/v1/notifications/${id}/read`,
+    { method: 'POST' },
+  );
+  return data.notification;
 }

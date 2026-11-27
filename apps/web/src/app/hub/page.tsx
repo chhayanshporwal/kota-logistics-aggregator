@@ -8,6 +8,7 @@ import { clearAuthSession, getAccessToken, getStoredUser, type AuthUser } from '
 import { HubHeader } from '@/components/hub/HubHeader';
 import { InwardScanTab } from '@/components/hub/InwardScanTab';
 import { ManifestsTab } from '@/components/hub/ManifestsTab';
+import { RtoInwardTab } from '@/components/hub/RtoInwardTab';
 import { Skeleton } from '@/components/ui/Skeleton';
 
 type HubTabKey = 'inward' | 'manifests' | 'rto';
@@ -123,14 +124,8 @@ export default function HubPage() {
         )}
 
         {activeTab === 'rto' && (
-          <div
-            role="tabpanel"
-            aria-labelledby="hub-tab-rto"
-            className="rounded-lg border border-border bg-surface p-8 text-center text-xs text-muted-foreground"
-          >
-            <RotateCcw className="mx-auto mb-2 h-8 w-8" aria-hidden="true" />
-            <p className="text-sm font-medium text-foreground">RTO &amp; Reverse Inward Scanning</p>
-            <p className="mt-1">RTO inward &amp; external vendor-label returns will be wired in Slice 6.</p>
+          <div role="tabpanel" aria-labelledby="hub-tab-rto">
+            <RtoInwardTab />
           </div>
         )}
       </main>

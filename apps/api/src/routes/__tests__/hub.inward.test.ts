@@ -229,5 +229,13 @@ describe('Kota Hub Inward Scan & Weight Discrepancy (/api/v1/hub/scan/inward)', 
     expect(notifs).toHaveLength(2);
     expect(notifs.some((n) => n.userId === retailId)).toBe(true);
     expect(notifs.some((n) => n.targetRole === 'SUPER_ADMIN')).toBe(true);
+
+    // Public tracking page must never leak merchant billing holds or ₹ amounts in trackingEvents
+    const publicTrack = await request(app).get(`/api/v1/track/${awb}`);
+    expect(publicTrack.status).toBe(200);
+    const eventsSerialized = JSON.stringify(publicTrack.body.trackingEvents).toLowerCase();
+    expect(eventsSerialized).not.toContain('₹');
+    expect(eventsSerialized).not.toContain('hold');
+    expect(eventsSerialized).not.toContain('discrepancy');
   });
 });

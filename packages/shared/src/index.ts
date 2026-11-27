@@ -78,6 +78,7 @@ export const WALLET_LEDGER_CATEGORIES = [
   'CANCELLATION_REFUND',
   'WEIGHT_DISCREPANCY',
   'RTO_CHARGE',
+  'HUB_HANDLING',
   'COD_REMITTANCE',
 ] as const;
 export type WalletLedgerCategory = (typeof WALLET_LEDGER_CATEGORIES)[number];

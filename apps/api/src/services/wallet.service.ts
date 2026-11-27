@@ -110,6 +110,7 @@ export interface WalletMutationResult {
 const INVOLUNTARY_DEBIT_CATEGORIES = new Set<WalletLedgerCategory>([
   'WEIGHT_DISCREPANCY',
   'RTO_CHARGE',
+  'HUB_HANDLING',
 ]);
 
 function validatePositivePaise(amountInr: number): number {

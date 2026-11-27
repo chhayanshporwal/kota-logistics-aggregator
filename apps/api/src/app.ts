@@ -10,6 +10,8 @@ import {
   discrepanciesRouter,
 } from './routes/discrepancies.routes';
 import { hubRouter } from './routes/hub.routes';
+import { ndrRouter } from './routes/ndr.routes';
+import { notificationsRouter } from './routes/notifications.routes';
 import { ratesRouter } from './routes/rates.routes';
 import { walletRouter } from './routes/wallet.routes';
 import { shipmentsRouter } from './routes/shipments.routes';
@@ -45,6 +47,8 @@ app.use('/api/v1/admin/carriers', adminCarriersRouter);
 app.use('/api/v1/admin/discrepancies', adminDiscrepanciesRouter);
 app.use('/api/v1/discrepancies', discrepanciesRouter);
 app.use('/api/v1/hub', hubRouter);
+app.use('/api/v1/ndr', ndrRouter);
+app.use('/api/v1/notifications', notificationsRouter);
 app.use('/api/v1/rates', ratesRouter);
 app.use('/api/v1/wallet', walletRouter);
 app.use('/api/v1/shipments', shipmentsRouter);

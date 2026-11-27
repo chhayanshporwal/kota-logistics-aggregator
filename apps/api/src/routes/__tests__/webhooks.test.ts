@@ -165,9 +165,10 @@ describe('Carrier Webhooks & Idempotent Tracking Processor', () => {
   });
 
   it('verifies exact rawBody whitespace-preserved HMAC and returns 200 OK immediately on enqueue', async () => {
+    const rawAwb = `DTDC-RAW-${Date.now()}`;
     // Pretty-printed JSON with extra whitespace: re-serializing req.body would break HMAC
     const prettyRawBody = `{
-  "awb": "DTDC-1111222233",
+  "awb": "${rawAwb}",
   "status": "IT",
   "location": "Jaipur Hub",
   "timestamp": "2026-01-10T11:00:00.000Z"
@@ -175,7 +176,6 @@ describe('Carrier Webhooks & Idempotent Tracking Processor', () => {
     const sig = signMockWebhookPayload(prettyRawBody);
 
     const queue = getCarrierWebhooksQueue();
-    const beforeCount = await queue.getWaitingCount();
 
     const res = await request(app)
       .post('/api/v1/webhooks/carrier/DTDC')
@@ -187,12 +187,12 @@ describe('Carrier Webhooks & Idempotent Tracking Processor', () => {
     expect(res.body).toMatchObject({
       status: 'queued',
       carrierCode: 'DTDC',
-      awbNumber: 'DTDC-1111222233',
+      awbNumber: rawAwb,
       canonicalStatus: 'IN_TRANSIT',
     });
 
-    const afterCount = await queue.getWaitingCount();
-    expect(afterCount).toBeGreaterThanOrEqual(beforeCount + 1);
+    const jobs = await queue.getJobs(['waiting', 'active', 'completed'], 0, 50);
+    expect(jobs.some((j) => j.data?.event?.awbNumber === rawAwb)).toBe(true);
   });
 
   it('deduplicates identical events, advances LABEL_GENERATED -> IN_TRANSIT -> DELIVERED, and stores late events without regressing terminal state', async () => {

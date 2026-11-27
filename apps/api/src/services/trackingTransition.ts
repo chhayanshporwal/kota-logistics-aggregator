@@ -63,6 +63,7 @@ const ALLOWED_TRANSITIONS: Record<CanonicalStatus, ReadonlySet<CanonicalStatus>>
     'DELIVERED',
     'NDR_OPEN',
     'RTO_INITIATED',
+    'RTO_RECEIVED_AT_HUB',
     'LOST_OR_DAMAGED',
   ]),
   RTO_INITIATED: new Set([

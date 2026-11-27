@@ -59,6 +59,54 @@ export function computeRtoChargeInr(
   return rtoChargePaise / 100;
 }
 
+/**
+ * Idempotently debits forward-failure RTO freight (`rto:${shipment.id}`) inside a caller transaction
+ * and emits an `RTO_CHARGED` notification only on the first debit.
+ */
+export async function applyRtoDebitIfApplicable(
+  tx: Prisma.TransactionClient,
+  shipment: {
+    id: string;
+    orderNumber: string;
+    userId: string;
+    awbNumber: string | null;
+    customerPriceInr: Prisma.Decimal | string | number;
+    codFeeInr: Prisma.Decimal | string | number | null;
+  },
+  rtoChargePct: Prisma.Decimal | string | number,
+): Promise<string | null> {
+  const rtoCharge = computeRtoChargeInr(
+    shipment.customerPriceInr,
+    shipment.codFeeInr,
+    rtoChargePct,
+  );
+  if (rtoCharge <= 0) return null;
+
+  const debitRes = await debitWallet({
+    userId: shipment.userId,
+    amountInr: rtoCharge,
+    category: 'RTO_CHARGE',
+    idempotencyKey: `rto:${shipment.id}`,
+    referenceId: shipment.orderNumber,
+    allowNegative: true,
+    tx,
+  });
+
+  if (!debitRes.idempotentReplay) {
+    await tx.notification.create({
+      data: {
+        userId: shipment.userId,
+        type: 'RTO_CHARGED',
+        title: `RTO Freight Charged — ${shipment.orderNumber}`,
+        message: `RTO parcel ${shipment.awbNumber ?? shipment.orderNumber} received at Kota Hub. ₹${rtoCharge.toFixed(2)} debited per carrier RTO terms (${Number(rtoChargePct).toFixed(2)}%).`,
+        referenceId: shipment.orderNumber,
+      },
+    });
+  }
+
+  return rtoCharge.toFixed(2);
+}
+
 /** Best-effort fail-open invalidation of Redis public tracking cache keys. */
 export async function invalidateTrackingCache(
   identifiers: Array<string | null | undefined>,
@@ -250,35 +298,18 @@ export async function processTrackingEvents(
           if (currentStatus === 'RTO_RECEIVED_AT_HUB') {
             const config = await getCarrierConfig();
             if (config) {
-              const rtoCharge = computeRtoChargeInr(
-                row.customer_price_inr,
-                row.cod_fee_inr,
+              rtoDebitedInr = await applyRtoDebitIfApplicable(
+                tx,
+                {
+                  id: row.id,
+                  orderNumber: row.order_number,
+                  userId: row.user_id,
+                  awbNumber: row.awb_number,
+                  customerPriceInr: row.customer_price_inr,
+                  codFeeInr: row.cod_fee_inr,
+                },
                 config.rtoChargePct,
               );
-              if (rtoCharge > 0) {
-                const debitRes = await debitWallet({
-                  userId: row.user_id,
-                  amountInr: rtoCharge,
-                  category: 'RTO_CHARGE',
-                  idempotencyKey: `rto:${row.id}`,
-                  referenceId: row.order_number,
-                  allowNegative: true,
-                  tx,
-                });
-                rtoDebitedInr = rtoCharge.toFixed(2);
-
-                if (!debitRes.idempotentReplay) {
-                  await tx.notification.create({
-                    data: {
-                      userId: row.user_id,
-                      type: 'RTO_CHARGED',
-                      title: `RTO Freight Charged — ${row.order_number}`,
-                      message: `RTO parcel ${awbNumber} received at Kota Hub. ₹${rtoCharge.toFixed(2)} debited per carrier RTO terms (${config.rtoChargePct.toString()}%).`,
-                      referenceId: row.order_number,
-                    },
-                  });
-                }
-              }
             }
           }
         }

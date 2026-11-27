@@ -11,6 +11,10 @@ import {
   listShipmentsQuerySchema,
   ShipmentError,
 } from '../services/shipment.service';
+import {
+  createReversePickupBooking,
+  reverseReturnSchema,
+} from '../services/ndrReturn.service';
 import { WalletError } from '../services/wallet.service';
 import { StorageObjectNotFoundError } from '../storage/storage.adapter';
 import { wrap } from '../utils/asyncWrap';
@@ -144,6 +148,43 @@ router.post(
         idCheck.data,
       );
       res.json(result);
+    } catch (err) {
+      if (handleServiceError(res, err)) return;
+      throw err;
+    }
+  }),
+);
+
+router.post(
+  '/:id/return',
+  requireRole('RETAIL_CUSTOMER', 'VENDOR', 'SUPER_ADMIN'),
+  wrap(async (req, res) => {
+    const idCheck = uuidSchema.safeParse(req.params.id);
+    if (!idCheck.success) {
+      res.status(400).json({ error: 'Invalid shipment ID' });
+      return;
+    }
+
+    const idempotencyKey = req.header('Idempotency-Key')?.trim();
+    if (!idempotencyKey) {
+      res.status(400).json({ error: 'Idempotency-Key header is required' });
+      return;
+    }
+
+    const parsed = reverseReturnSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+      return;
+    }
+
+    try {
+      const result = await createReversePickupBooking(
+        { userId: req.user!.userId, role: req.user!.role },
+        idCheck.data,
+        idempotencyKey,
+        parsed.data.reason,
+      );
+      res.status(result.idempotentReplay ? 200 : 201).json(result);
     } catch (err) {
       if (handleServiceError(res, err)) return;
       throw err;

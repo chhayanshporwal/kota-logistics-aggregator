@@ -1,5 +1,6 @@
 import { Router, type Response } from 'express';
 import { z } from 'zod';
+import { prisma } from '../db/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
 import { HubError, inwardScanSchema, scanParcelInward } from '../services/hub.service';
 import {
@@ -10,6 +11,14 @@ import {
   listManifestsQuerySchema,
   listPendingHandoverParcels,
 } from '../services/manifest.service';
+import {
+  externalReturnSchema,
+  handoverRtoToVendor,
+  intakeExternalVendorReturn,
+  rtoScanSchema,
+  scanRtoInward,
+} from '../services/ndrReturn.service';
+import { fromPaise, toPaise, WalletError } from '../services/wallet.service';
 import { StorageObjectNotFoundError } from '../storage/storage.adapter';
 import { wrap } from '../utils/asyncWrap';
 
@@ -17,7 +26,7 @@ const router = Router();
 const uuidSchema = z.string().uuid('Invalid manifest ID');
 
 function handleHubError(res: Response, err: unknown): boolean {
-  if (err instanceof HubError) {
+  if (err instanceof HubError || err instanceof WalletError) {
     res.status(err.statusCode).json({ error: err.message, code: err.code });
     return true;
   }
@@ -117,6 +126,105 @@ router.get(
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
       res.send(pdfBuffer);
+    } catch (err) {
+      if (handleHubError(res, err)) return;
+      throw err;
+    }
+  }),
+);
+
+router.get(
+  '/intake-options',
+  wrap(async (_req, res) => {
+    const [carriers, vendors] = await Promise.all([
+      prisma.carrier.findMany({
+        where: { isActive: true },
+        include: { config: { select: { hubHandlingFee: true } } },
+        orderBy: { name: 'asc' },
+      }),
+      prisma.user.findMany({
+        where: { role: 'VENDOR', isActive: true },
+        include: { vendorProfile: { select: { businessName: true } } },
+        orderBy: { name: 'asc' },
+      }),
+    ]);
+
+    res.json({
+      carriers: carriers.map((c) => ({
+        id: c.id,
+        code: c.code,
+        name: c.name,
+        hubHandlingFeeInr: c.config ? fromPaise(toPaise(c.config.hubHandlingFee)) : '0.00',
+      })),
+      vendors: vendors.map((v) => ({
+        id: v.id,
+        name: v.name,
+        email: v.email,
+        businessName: v.vendorProfile?.businessName ?? null,
+      })),
+    });
+  }),
+);
+
+router.post(
+  '/scan/rto-inward',
+  wrap(async (req, res) => {
+    const parsed = rtoScanSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+      return;
+    }
+
+    try {
+      const result = await scanRtoInward(
+        { userId: req.user!.userId, role: req.user!.role, ipAddress: req.ip },
+        parsed.data.identifier,
+      );
+      res.json(result);
+    } catch (err) {
+      if (handleHubError(res, err)) return;
+      throw err;
+    }
+  }),
+);
+
+router.post(
+  '/scan/rto-handover',
+  wrap(async (req, res) => {
+    const parsed = rtoScanSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+      return;
+    }
+
+    try {
+      const result = await handoverRtoToVendor(
+        { userId: req.user!.userId, role: req.user!.role, ipAddress: req.ip },
+        parsed.data.identifier,
+      );
+      res.json(result);
+    } catch (err) {
+      if (handleHubError(res, err)) return;
+      throw err;
+    }
+  }),
+);
+
+router.post(
+  '/returns/external',
+  wrap(async (req, res) => {
+    const parsed = externalReturnSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+      return;
+    }
+
+    try {
+      const result = await intakeExternalVendorReturn(
+        { userId: req.user!.userId, role: req.user!.role, ipAddress: req.ip },
+        parsed.data,
+      );
+      res.status(201).json(result);
     } catch (err) {
       if (handleHubError(res, err)) return;
       throw err;

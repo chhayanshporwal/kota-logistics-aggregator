@@ -240,9 +240,7 @@ export async function scanParcelInward(
         canonicalStatus: 'RECEIVED_AT_HUB',
         rawCarrierStatus: 'HUB_INWARD',
         location: 'Kota Hub, RJ',
-        remarks: createdDiscrepancy
-          ? `Received at Kota Hub (${input.actualWeightKg.toFixed(3)} kg). Weight discrepancy flagged: +₹${createdDiscrepancy.differentialInr} hold.`
-          : `Received at Kota Hub (${input.actualWeightKg.toFixed(3)} kg). Weight verified.`,
+        remarks: 'Received at Kota Hub',
         eventTimestamp: now,
         source: 'HUB_SCAN',
       },

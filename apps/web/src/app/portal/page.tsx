@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { AlertTriangle, Calculator, Lock, Package, Wallet } from 'lucide-react';
+import { AlertTriangle, Bell, Calculator, Lock, Package, Wallet } from 'lucide-react';
 import type {
   CanonicalStatus,
   CreateShipmentResponseDto,
+  NdrCaseDto,
+  NotificationDto,
   RateComparisonOptionDto,
   ShipmentCancelResponseDto,
   ShipmentDto,
@@ -18,6 +20,8 @@ import {
   ApiError,
   clearAuthSession,
   fetchDiscrepancies,
+  fetchNdrCases,
+  fetchNotifications,
   fetchShipments,
   fetchWalletLedger,
   fetchWalletSummary,
@@ -34,9 +38,10 @@ import { BookingCheckoutDialog } from '@/components/portal/BookingCheckoutDialog
 import { WalletTab } from '@/components/portal/WalletTab';
 import { ShipmentsTab } from '@/components/portal/ShipmentsTab';
 import { DiscrepanciesPanel } from '@/components/portal/DiscrepanciesPanel';
+import { NdrAlertsPanel } from '@/components/portal/NdrAlertsPanel';
 import { Skeleton } from '@/components/ui/Skeleton';
 
-type PortalTabKey = 'rates' | 'wallet' | 'shipments' | 'discrepancies';
+type PortalTabKey = 'rates' | 'wallet' | 'shipments' | 'discrepancies' | 'ndr';
 
 export default function PortalPage() {
   const router = useRouter();
@@ -60,6 +65,11 @@ export default function PortalPage() {
   const [discrepancies, setDiscrepancies] = useState<WeightDiscrepancyDto[]>([]);
   const [discrepanciesLoading, setDiscrepanciesLoading] = useState(false);
   const [discrepanciesError, setDiscrepanciesError] = useState<string | null>(null);
+
+  const [ndrCases, setNdrCases] = useState<NdrCaseDto[]>([]);
+  const [notifications, setNotifications] = useState<NotificationDto[]>([]);
+  const [ndrLoading, setNdrLoading] = useState(false);
+  const [ndrError, setNdrError] = useState<string | null>(null);
 
   const [checkoutQuote, setCheckoutQuote] = useState<RateComparisonOptionDto | null>(null);
   const [checkoutQuery, setCheckoutQuery] = useState<RateQuerySnapshot | null>(null);
@@ -124,6 +134,25 @@ export default function PortalPage() {
     }
   }, []);
 
+  const loadNdrAndAlerts = useCallback(async () => {
+    setNdrLoading(true);
+    setNdrError(null);
+    try {
+      const [ndrList, notifRes] = await Promise.all([
+        fetchNdrCases(),
+        fetchNotifications(),
+      ]);
+      setNdrCases(ndrList);
+      setNotifications(notifRes.notifications);
+    } catch (err) {
+      setNdrError(
+        err instanceof ApiError ? err.message : 'Failed to load NDR queue & alerts.',
+      );
+    } finally {
+      setNdrLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     const token = getAccessToken();
     const stored = getStoredUser();
@@ -178,6 +207,15 @@ export default function PortalPage() {
     if (user) void loadWallet(1);
   }
 
+  function handleReturnCreated(res: CreateShipmentResponseDto) {
+    if (res.wallet) setWallet(res.wallet);
+    setShipments((prev) => [res.shipment, ...prev.filter((s) => s.id !== res.shipment.id)]);
+    setBannerMessage(
+      `Reverse pickup ${res.shipment.orderNumber} scheduled (AWB: ${res.shipment.awbNumber ?? 'pending'}).`,
+    );
+    if (user) void loadWallet(1);
+  }
+
   if (!authReady) {
     return (
       <div className="mx-auto max-w-screen-2xl space-y-4 p-4 lg:p-6" role="status" aria-busy="true">
@@ -192,6 +230,7 @@ export default function PortalPage() {
     { key: 'wallet', label: 'Wallet & Ledger', icon: Wallet },
     { key: 'shipments', label: 'Shipments', icon: Package },
     { key: 'discrepancies', label: 'Discrepancies', icon: AlertTriangle },
+    { key: 'ndr', label: 'NDR & Alerts', icon: Bell },
   ];
 
   const openHoldCount = discrepancies.filter((d) => d.status === 'OPEN').length;
@@ -264,6 +303,9 @@ export default function PortalPage() {
                   setActiveTab(tab.key);
                   if (tab.key === 'discrepancies' && user) {
                     void loadDiscrepancies();
+                  }
+                  if (tab.key === 'ndr' && user) {
+                    void loadNdrAndAlerts();
                   }
                 }}
                 className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap border-b-2 px-2.5 py-2.5 text-xs font-semibold transition-colors sm:gap-2 sm:px-4 sm:text-sm ${
@@ -341,6 +383,7 @@ export default function PortalPage() {
                 onStatusFilterChange={handleStatusFilterChange}
                 onRetry={() => void loadShipments(statusFilter)}
                 onShipmentCancelled={handleShipmentCancelled}
+                onReturnCreated={handleReturnCreated}
               />
             ) : (
               <div className="rounded-lg border border-border bg-surface p-8 text-center">
@@ -385,6 +428,50 @@ export default function PortalPage() {
                 <Lock className="mx-auto h-8 w-8 text-muted-foreground" aria-hidden="true" />
                 <p className="mt-2 text-sm font-semibold text-foreground">
                   Sign in to view Weight Discrepancies
+                </p>
+                <Link
+                  href="/login?next=/portal"
+                  className="mt-4 inline-flex h-9 items-center rounded-md bg-primary px-4 text-xs font-medium text-primary-foreground hover:opacity-90"
+                >
+                  Sign In to Continue
+                </Link>
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'ndr' && (
+          <div role="tabpanel" aria-labelledby="tab-ndr">
+            {user ? (
+              <NdrAlertsPanel
+                ndrCases={ndrCases}
+                notifications={notifications}
+                isLoading={ndrLoading}
+                error={ndrError}
+                onRetry={() => void loadNdrAndAlerts()}
+                onNdrUpdated={(updatedCase, nextStatus) => {
+                  setNdrCases((prev) =>
+                    prev.map((c) => (c.id === updatedCase.id ? updatedCase : c)),
+                  );
+                  setShipments((prev) =>
+                    prev.map((s) =>
+                      s.id === updatedCase.shipmentId
+                        ? { ...s, canonicalStatus: nextStatus }
+                        : s,
+                    ),
+                  );
+                }}
+                onNotificationRead={(updatedNotif) => {
+                  setNotifications((prev) =>
+                    prev.map((n) => (n.id === updatedNotif.id ? updatedNotif : n)),
+                  );
+                }}
+              />
+            ) : (
+              <div className="rounded-lg border border-border bg-surface p-8 text-center">
+                <Lock className="mx-auto h-8 w-8 text-muted-foreground" aria-hidden="true" />
+                <p className="mt-2 text-sm font-semibold text-foreground">
+                  Sign in to manage NDR Cases &amp; Alerts
                 </p>
                 <Link
                   href="/login?next=/portal"
