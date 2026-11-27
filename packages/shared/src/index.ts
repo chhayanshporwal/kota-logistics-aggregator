@@ -71,7 +71,7 @@ export type WalletTxnType = (typeof WALLET_TXN_TYPES)[number];
 
 /** Wallet ledger categories */
 export const WALLET_LEDGER_CATEGORIES = [
-  'TOPUP',
+  'WALLET_TOPUP',
   'PAYMENT_GATEWAY',
   'SHIPMENT_BOOKING',
   'BOOKING_REVERSAL',
@@ -179,20 +179,49 @@ export interface WalletLedgerEntryDto {
 
 export interface WalletSummaryResponseDto {
   wallet: WalletDto;
-  ledger: WalletLedgerEntryDto[];
+}
+
+export interface WalletLedgerResponseDto {
+  entries: WalletLedgerEntryDto[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export type PaymentStubProvider = 'RAZORPAY_STUB' | 'CASHFREE_STUB';
+
+export interface PaymentInitiateRequestDto {
+  amountInr: number;
+  purpose?: 'WALLET_TOPUP' | 'SHIPMENT_BOOKING';
+  provider?: PaymentStubProvider;
+}
+
+export interface PaymentInitiateResponseDto {
+  gatewayOrderId: string;
+  provider: PaymentStubProvider;
+  amountInr: number;
+  currency: 'INR';
+  stubConfirmation?: {
+    gatewayPaymentId: string;
+    gatewaySignature: string;
+  };
 }
 
 export interface WalletTopupRequestDto {
   amountInr: number;
-  gatewayProvider?: 'RAZORPAY_STUB' | 'CASHFREE_STUB';
-  paymentToken?: string;
+  gatewayOrderId: string;
+  gatewayPaymentId: string;
+  gatewaySignature: string;
+  provider?: PaymentStubProvider;
 }
 
 export interface WalletTopupResponseDto {
   wallet: WalletDto;
   ledgerEntry: WalletLedgerEntryDto;
-  gatewayTransactionId: string;
-  replayed: boolean;
+  idempotentReplay: boolean;
 }
 
 // ── Milestone 2 DTOs: Shipments & Booking ──────────────

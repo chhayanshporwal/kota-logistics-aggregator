@@ -6,6 +6,7 @@ import { env } from './config/env';
 import { authRouter } from './routes/auth.routes';
 import { adminCarriersRouter } from './routes/adminCarriers.routes';
 import { ratesRouter } from './routes/rates.routes';
+import { walletRouter } from './routes/wallet.routes';
 import { authenticate, requireRole } from './middleware/auth';
 
 const app = express();
@@ -27,6 +28,7 @@ app.get('/health', (_req, res) => {
 app.use('/api/v1/auth', authRouter);
 app.use('/api/v1/admin/carriers', adminCarriersRouter);
 app.use('/api/v1/rates', ratesRouter);
+app.use('/api/v1/wallet', walletRouter);
 
 // Admin RBAC smoke-check route
 app.get('/api/v1/admin/ping', authenticate, requireRole('SUPER_ADMIN'), (req, res) => {

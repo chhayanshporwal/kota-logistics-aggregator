@@ -60,4 +60,14 @@ export const env = {
   get storageLocalPath(): string {
     return path.resolve(WORKSPACE_ROOT, process.env.STORAGE_LOCAL_PATH || './uploads');
   },
+  get paymentStubSecret(): string {
+    const secret = process.env.PAYMENT_STUB_SECRET;
+    if (secret && secret.trim().length > 0) {
+      return secret;
+    }
+    if (this.mockMode) {
+      return 'mca-dev-payment-stub-secret';
+    }
+    throw new Error('Missing required environment variable: PAYMENT_STUB_SECRET');
+  },
 };
