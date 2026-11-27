@@ -80,6 +80,7 @@ export const WALLET_LEDGER_CATEGORIES = [
   'RTO_CHARGE',
   'HUB_HANDLING',
   'COD_REMITTANCE',
+  'CLAIM_PAYOUT',
 ] as const;
 export type WalletLedgerCategory = (typeof WALLET_LEDGER_CATEGORIES)[number];
 
@@ -334,6 +335,9 @@ export const NOTIFICATION_TYPES = [
   'NDR_OPEN',
   'WEBHOOK_DLQ',
   'RTO_CHARGED',
+  'COD_REMITTED',
+  'CLAIM_UPDATE',
+  'BULK_BOOKING_DONE',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
@@ -441,4 +445,277 @@ export interface NdrCaseDto {
   resolvedAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+// ── Milestone 4 DTOs: GST Invoices, COD Remittance, Claims, Analytics & Bulk ─
+
+export const REMITTANCE_STATUSES = ['PENDING', 'PROCESSING', 'PAID', 'FAILED'] as const;
+export type RemittanceStatus = (typeof REMITTANCE_STATUSES)[number];
+
+export const PAYOUT_METHODS = ['BANK_NEFT', 'WALLET_CREDIT'] as const;
+export type PayoutMethod = (typeof PAYOUT_METHODS)[number];
+
+export const CLAIM_STATUSES = [
+  'SUBMITTED',
+  'UNDER_REVIEW',
+  'APPROVED',
+  'REJECTED',
+  'PAID',
+] as const;
+export type ClaimStatus = (typeof CLAIM_STATUSES)[number];
+
+export const CLAIM_REASONS = ['LOST', 'DAMAGED'] as const;
+export type ClaimReason = (typeof CLAIM_REASONS)[number];
+
+export const BULK_JOB_STATUSES = [
+  'QUEUED',
+  'PROCESSING',
+  'COMPLETED',
+  'PARTIAL_FAILURE',
+  'FAILED',
+] as const;
+export type BulkJobStatus = (typeof BULK_JOB_STATUSES)[number];
+
+export const BULK_ROW_STATUSES = ['PENDING', 'BOOKED', 'FAILED'] as const;
+export type BulkRowStatus = (typeof BULK_ROW_STATUSES)[number];
+
+export const ANALYTICS_WINDOWS = ['today', '7d', '30d'] as const;
+export type AnalyticsWindow = (typeof ANALYTICS_WINDOWS)[number];
+
+export interface GstInvoiceDto {
+  id: string;
+  invoiceNumber: string;
+  shipmentId: string;
+  orderNumber: string;
+  awbNumber: string | null;
+  userId: string;
+  sacCode: string;
+  sellerGstin: string;
+  buyerGstin: string | null;
+  placeOfSupplyCode: string;
+  isIntraState: boolean;
+  taxableAmountInr: string;
+  cgstInr: string;
+  sgstInr: string;
+  igstInr: string;
+  totalAmountInr: string;
+  pdfUrl: string;
+  issuedAt: string;
+}
+
+export interface GstInvoiceListResponseDto {
+  invoices: GstInvoiceDto[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface CodRemittanceDto {
+  id: string;
+  vendorId: string;
+  vendorName: string;
+  businessName: string | null;
+  batchCode: string;
+  totalCodInr: string;
+  deductionsInr: string;
+  netPayableInr: string;
+  deductionsJson: Record<string, string> | null;
+  payoutMethod: PayoutMethod;
+  status: RemittanceStatus;
+  utrNumber: string | null;
+  notes: string | null;
+  shipmentCount: number;
+  paidAt: string | null;
+  createdAt: string;
+}
+
+export interface CodRemittancePreviewDto {
+  vendorId: string;
+  vendorName: string;
+  businessName: string | null;
+  eligibleShipmentCount: number;
+  totalCodInr: string;
+  settledNegativeBalanceInr: string;
+  deductionsInr: string;
+  netPayableInr: string;
+  shipments: Array<{
+    id: string;
+    orderNumber: string;
+    awbNumber: string | null;
+    carrierCode: string;
+    codAmountInr: string;
+    carrierCodSettledInr: string | null;
+    carrierCodRef: string | null;
+  }>;
+}
+
+export interface CodRemittanceListResponseDto {
+  remittances: CodRemittanceDto[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface CarrierCodSettlementImportResultDto {
+  matchedCount: number;
+  unmatchedAwbs: string[];
+  varianceWarnings: Array<{
+    awbNumber: string;
+    expectedCodInr: string;
+    settledInr: string;
+  }>;
+}
+
+export interface ShipmentClaimDto {
+  id: string;
+  claimNumber: string;
+  shipmentId: string;
+  orderNumber: string;
+  awbNumber: string | null;
+  userId: string;
+  carrierId: string;
+  carrierCode: string;
+  carrierName: string;
+  reason: ClaimReason;
+  description: string;
+  evidenceUrls: string[];
+  declaredValueInr: string;
+  claimedAmountInr: string;
+  liabilityCapInr: string;
+  approvedAmountInr: string | null;
+  status: ClaimStatus;
+  adminNotes: string | null;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  paidAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ShipmentClaimListResponseDto {
+  claims: ShipmentClaimDto[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface BulkBookingRowDto {
+  id: string;
+  rowIndex: number;
+  status: BulkRowStatus;
+  shipmentId: string | null;
+  orderNumber: string | null;
+  awbNumber: string | null;
+  errorMessage: string | null;
+}
+
+export interface BulkBookingJobDto {
+  id: string;
+  userId: string;
+  filename: string;
+  status: BulkJobStatus;
+  totalRows: number;
+  processedRows: number;
+  successCount: number;
+  failureCount: number;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export interface BulkBookingJobDetailDto extends BulkBookingJobDto {
+  rows: BulkBookingRowDto[];
+}
+
+export interface BulkBookingJobListResponseDto {
+  jobs: BulkBookingJobDto[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface AdminKpiSummaryDto {
+  window: AnalyticsWindow;
+  totalShipments: number;
+  activeInTransit: number;
+  deliveredCount: number;
+  deliveredPct: number;
+  rtoCount: number;
+  rtoPct: number;
+  openNdrCount: number;
+  grossRevenueInr: string;
+  netMarginInr: string;
+}
+
+export interface CarrierPerformanceRowDto {
+  carrierId: string;
+  carrierCode: string;
+  carrierName: string;
+  segment: CarrierSegment;
+  orderVolume: number;
+  deliveredCount: number;
+  rtoCount: number;
+  failedLostCount: number;
+  deliverySuccessPct: number;
+  rtoPct: number;
+  avgDeliveryDays: number | null;
+  avgPassThroughSlaDays: number | null;
+  grossRevenueInr: string;
+  netMarginInr: string;
+}
+
+export interface AdminExceptionQueueDto {
+  stuckShipments: Array<{
+    id: string;
+    orderNumber: string;
+    awbNumber: string | null;
+    carrierCode: string;
+    canonicalStatus: CanonicalStatus;
+    hoursSinceLastScan: number;
+  }>;
+  openDiscrepancies: Array<{
+    id: string;
+    shipmentId: string;
+    orderNumber: string;
+    differentialInr: string;
+    status: DiscrepancyStatus;
+    createdAt: string;
+  }>;
+  pendingVendorKycs: Array<{
+    userId: string;
+    name: string;
+    email: string;
+    phone: string;
+    businessName: string | null;
+    gstin: string | null;
+    createdAt: string;
+  }>;
+  overdueCodRemittances: Array<{
+    vendorId: string;
+    vendorName: string;
+    shipmentId: string;
+    orderNumber: string;
+    awbNumber: string | null;
+    carrierCode: string;
+    codAmountInr: string;
+    deliveredAt: string;
+    vendorPayoutDays: number;
+  }>;
+}
+
+export interface AdminAnalyticsOverviewDto {
+  kpis: AdminKpiSummaryDto;
+  carrierMatrix: CarrierPerformanceRowDto[];
+  exceptions: AdminExceptionQueueDto;
 }

@@ -148,4 +148,12 @@ describe('Database Seeder', () => {
       await seedDatabase(prisma, encryptionKey);
     }
   });
+
+  it('has gst_invoice_seq PostgreSQL sequence provisioned by M4 migration', async () => {
+    const rows = await prisma.$queryRaw<Array<{ relname: string }>>`
+      SELECT relname FROM pg_class WHERE relkind = 'S' AND relname = 'gst_invoice_seq'
+    `;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].relname).toBe('gst_invoice_seq');
+  });
 });

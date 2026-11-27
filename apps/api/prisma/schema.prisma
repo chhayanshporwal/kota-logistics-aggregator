@@ -125,6 +125,41 @@ enum NotificationType {
   NDR_OPEN
   WEBHOOK_DLQ
   RTO_CHARGED
+  COD_REMITTED
+  CLAIM_UPDATE
+  BULK_BOOKING_DONE
+}
+
+enum PayoutMethod {
+  BANK_NEFT
+  WALLET_CREDIT
+}
+
+enum ClaimStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  PAID
+}
+
+enum ClaimReason {
+  LOST
+  DAMAGED
+}
+
+enum BulkJobStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  PARTIAL_FAILURE
+  FAILED
+}
+
+enum BulkRowStatus {
+  PENDING
+  BOOKED
+  FAILED
 }
 
 // ── Models ─────────────────────────────────────────────
@@ -148,9 +183,14 @@ model User {
   hubManifests          HubManifest[]
   configUpdates         CarrierConfig[]     @relation("ConfigUpdatedBy")
   codRemittances        CodRemittance[]
+  settledRemittances    CodRemittance[]     @relation("RemittanceSettledBy")
   weightDiscrepancies   WeightDiscrepancy[] @relation("DiscrepancyUser")
   resolvedDiscrepancies WeightDiscrepancy[] @relation("DiscrepancyResolver")
   notifications         Notification[]
+  gstInvoices           GstInvoice[]
+  claims                ShipmentClaim[]     @relation("ClaimUser")
+  reviewedClaims        ShipmentClaim[]     @relation("ClaimReviewer")
+  bulkBookingJobs       BulkBookingJob[]
 
   @@map("users")
 }
@@ -191,6 +231,7 @@ model Carrier {
   rateCards    RateCard[]
   shipments    Shipment[]
   hubManifests HubManifest[]
+  claims       ShipmentClaim[]
 
   @@map("carriers")
 }
@@ -269,25 +310,33 @@ model Shipment {
   labelUrl           String?          @map("label_url")
   idempotencyKey     String?          @map("idempotency_key")
   parentShipmentId   String?          @map("parent_shipment_id") @db.Uuid
-  isExternalReturn   Boolean          @default(false) @map("is_external_return")
-  externalLabelRef   String?          @map("external_label_ref")
-  lastTrackedAt      DateTime?        @map("last_tracked_at")
-  createdAt          DateTime         @default(now()) @map("created_at")
-  updatedAt          DateTime         @updatedAt @map("updated_at")
+  isExternalReturn     Boolean           @default(false) @map("is_external_return")
+  externalLabelRef     String?           @map("external_label_ref")
+  lastTrackedAt        DateTime?         @map("last_tracked_at")
+  codRemittanceId      String?           @map("cod_remittance_id") @db.Uuid
+  carrierCodSettledInr Decimal?          @map("carrier_cod_settled_inr") @db.Decimal(12, 2)
+  carrierCodSettledAt  DateTime?         @map("carrier_cod_settled_at")
+  carrierCodRef        String?           @map("carrier_cod_ref")
+  createdAt            DateTime          @default(now()) @map("created_at")
+  updatedAt            DateTime          @updatedAt @map("updated_at")
 
   user              User               @relation(fields: [userId], references: [id])
   carrier           Carrier            @relation(fields: [carrierId], references: [id])
   parentShipment    Shipment?          @relation("ReverseReturn", fields: [parentShipmentId], references: [id])
   reverseShipments  Shipment[]         @relation("ReverseReturn")
+  codRemittance     CodRemittance?     @relation(fields: [codRemittanceId], references: [id])
   trackingEvents    TrackingEvent[]
   ndrCases          NdrCase[]
   manifests         ManifestShipment[]
   weightDiscrepancy WeightDiscrepancy?
+  gstInvoice        GstInvoice?
+  claim             ShipmentClaim?
 
   @@unique([userId, idempotencyKey])
   @@index([awbNumber])
   @@index([canonicalStatus])
   @@index([lastTrackedAt])
+  @@index([codRemittanceId])
   @@map("shipments")
 }
 
@@ -389,19 +438,27 @@ model WalletLedger {
 }
 
 model CodRemittance {
-  id            String           @id @default(uuid()) @db.Uuid
-  vendorId      String           @map("vendor_id") @db.Uuid
-  batchCode     String           @map("batch_code")
-  totalCodInr   Decimal          @map("total_cod_inr") @db.Decimal(12, 2)
-  deductionsInr Decimal          @map("deductions_inr") @db.Decimal(12, 2)
-  netPayableInr Decimal          @map("net_payable_inr") @db.Decimal(12, 2)
-  status        RemittanceStatus @default(PENDING)
-  utrNumber     String?          @map("utr_number")
-  paidAt        DateTime?        @map("paid_at")
-  createdAt     DateTime         @default(now()) @map("created_at")
+  id             String           @id @default(uuid()) @db.Uuid
+  vendorId       String           @map("vendor_id") @db.Uuid
+  batchCode      String           @unique @map("batch_code")
+  totalCodInr    Decimal          @map("total_cod_inr") @db.Decimal(12, 2)
+  deductionsInr  Decimal          @map("deductions_inr") @db.Decimal(12, 2)
+  netPayableInr  Decimal          @map("net_payable_inr") @db.Decimal(12, 2)
+  deductionsJson Json?            @map("deductions_json")
+  payoutMethod   PayoutMethod     @default(WALLET_CREDIT) @map("payout_method")
+  status         RemittanceStatus @default(PENDING)
+  utrNumber      String?          @map("utr_number")
+  idempotencyKey String?          @unique @map("idempotency_key")
+  settledBy      String?          @map("settled_by") @db.Uuid
+  notes          String?          @db.Text
+  paidAt         DateTime?        @map("paid_at")
+  createdAt      DateTime         @default(now()) @map("created_at")
 
-  vendor User @relation(fields: [vendorId], references: [id])
+  vendor    User       @relation(fields: [vendorId], references: [id])
+  settler   User?      @relation("RemittanceSettledBy", fields: [settledBy], references: [id])
+  shipments Shipment[]
 
+  @@index([vendorId, status])
   @@map("cod_remittances")
 }
 
@@ -463,4 +520,102 @@ model Notification {
   @@index([userId, isRead])
   @@index([targetRole, isRead])
   @@map("notifications")
+}
+
+model GstInvoice {
+  id                String   @id @default(uuid()) @db.Uuid
+  invoiceNumber     String   @unique @map("invoice_number")
+  shipmentId        String   @unique @map("shipment_id") @db.Uuid
+  userId            String   @map("user_id") @db.Uuid
+  sacCode           String   @default("996812") @map("sac_code")
+  sellerGstin       String   @map("seller_gstin")
+  buyerGstin        String?  @map("buyer_gstin")
+  placeOfSupplyCode String   @map("place_of_supply_code")
+  isIntraState      Boolean  @map("is_intra_state")
+  taxableAmountInr  Decimal  @map("taxable_amount_inr") @db.Decimal(12, 2)
+  cgstInr           Decimal  @map("cgst_inr") @db.Decimal(12, 2)
+  sgstInr           Decimal  @map("sgst_inr") @db.Decimal(12, 2)
+  igstInr           Decimal  @map("igst_inr") @db.Decimal(12, 2)
+  totalAmountInr    Decimal  @map("total_amount_inr") @db.Decimal(12, 2)
+  pdfUrl            String   @map("pdf_url")
+  issuedAt          DateTime @default(now()) @map("issued_at")
+
+  shipment Shipment @relation(fields: [shipmentId], references: [id])
+  user     User     @relation(fields: [userId], references: [id])
+
+  @@index([userId, issuedAt])
+  @@map("gst_invoices")
+}
+
+model ShipmentClaim {
+  id                String      @id @default(uuid()) @db.Uuid
+  claimNumber       String      @unique @map("claim_number")
+  shipmentId        String      @unique @map("shipment_id") @db.Uuid
+  userId            String      @map("user_id") @db.Uuid
+  carrierId         String      @map("carrier_id") @db.Uuid
+  reason            ClaimReason
+  description       String      @db.Text
+  evidenceUrlsJson  Json?       @map("evidence_urls_json")
+  declaredValueInr  Decimal     @map("declared_value_inr") @db.Decimal(12, 2)
+  claimedAmountInr  Decimal     @map("claimed_amount_inr") @db.Decimal(12, 2)
+  liabilityCapInr   Decimal     @map("liability_cap_inr") @db.Decimal(12, 2)
+  approvedAmountInr Decimal?    @map("approved_amount_inr") @db.Decimal(12, 2)
+  status            ClaimStatus @default(SUBMITTED)
+  idempotencyKey    String?     @unique @map("idempotency_key")
+  adminNotes        String?     @map("admin_notes") @db.Text
+  reviewedBy        String?     @map("reviewed_by") @db.Uuid
+  reviewedAt        DateTime?   @map("reviewed_at")
+  paidAt            DateTime?   @map("paid_at")
+  createdAt         DateTime    @default(now()) @map("created_at")
+  updatedAt         DateTime    @updatedAt @map("updated_at")
+
+  shipment Shipment @relation(fields: [shipmentId], references: [id])
+  user     User     @relation("ClaimUser", fields: [userId], references: [id])
+  carrier  Carrier  @relation(fields: [carrierId], references: [id])
+  reviewer User?    @relation("ClaimReviewer", fields: [reviewedBy], references: [id])
+
+  @@index([userId, status])
+  @@index([status, createdAt])
+  @@map("shipment_claims")
+}
+
+model BulkBookingJob {
+  id             String        @id @default(uuid()) @db.Uuid
+  userId         String        @map("user_id") @db.Uuid
+  idempotencyKey String        @map("idempotency_key")
+  filename       String
+  status         BulkJobStatus @default(QUEUED)
+  totalRows      Int           @map("total_rows")
+  processedRows  Int           @default(0) @map("processed_rows")
+  successCount   Int           @default(0) @map("success_count")
+  failureCount   Int           @default(0) @map("failure_count")
+  createdAt      DateTime      @default(now()) @map("created_at")
+  completedAt    DateTime?     @map("completed_at")
+
+  user User             @relation(fields: [userId], references: [id])
+  rows BulkBookingRow[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt])
+  @@map("bulk_booking_jobs")
+}
+
+model BulkBookingRow {
+  id           String        @id @default(uuid()) @db.Uuid
+  jobId        String        @map("job_id") @db.Uuid
+  rowIndex     Int           @map("row_index")
+  rawInputJson Json          @map("raw_input_json")
+  status       BulkRowStatus @default(PENDING)
+  shipmentId   String?       @map("shipment_id") @db.Uuid
+  orderNumber  String?       @map("order_number")
+  awbNumber    String?       @map("awb_number")
+  errorMessage String?       @map("error_message") @db.Text
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+
+  job BulkBookingJob @relation(fields: [jobId], references: [id])
+
+  @@unique([jobId, rowIndex])
+  @@index([jobId, status])
+  @@map("bulk_booking_rows")
 }

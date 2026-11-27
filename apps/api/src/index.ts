@@ -2,6 +2,7 @@ import { env } from './config/env';
 import { app } from './app';
 import { prisma } from './db/prisma';
 import { closeRedisConnections } from './queues/redis';
+import { closeBulkQueues, startBulkWorkers } from './queues/bulk.queue';
 import { closeTrackingQueues, startTrackingWorkers } from './queues/tracking.queue';
 
 const PORT = process.env.PORT || 4000;
@@ -9,12 +10,12 @@ const PORT = process.env.PORT || 4000;
 const server = app.listen(PORT, () => {
   console.log(`MCA API running on port ${PORT}`);
   if (env.enableWorkers) {
-    startTrackingWorkers()
+    Promise.all([startTrackingWorkers(), startBulkWorkers()])
       .then(() => {
-        console.log('BullMQ tracking workers started');
+        console.log('BullMQ tracking & bulk booking workers started');
       })
       .catch((err) => {
-        console.error('Failed to start BullMQ tracking workers:', err);
+        console.error('Failed to start BullMQ workers:', err);
       });
   }
 });
@@ -29,7 +30,7 @@ async function shutdown(signal: string): Promise<void> {
   await new Promise<void>((resolve) => {
     server.close(() => resolve());
   });
-  await closeTrackingQueues();
+  await Promise.all([closeTrackingQueues(), closeBulkQueues()]);
   await closeRedisConnections();
   await prisma.$disconnect();
   process.exit(0);

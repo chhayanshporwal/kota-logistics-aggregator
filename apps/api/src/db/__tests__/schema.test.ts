@@ -13,6 +13,11 @@ import {
   TrackingSource,
   DiscrepancyStatus,
   NotificationType,
+  PayoutMethod,
+  ClaimStatus,
+  ClaimReason,
+  BulkJobStatus,
+  BulkRowStatus,
 } from '@prisma/client';
 
 describe('Prisma Schema Validation', () => {
@@ -101,12 +106,35 @@ describe('Prisma Schema Validation', () => {
       'NDR_OPEN',
       'WEBHOOK_DLQ',
       'RTO_CHARGED',
+      'COD_REMITTED',
+      'CLAIM_UPDATE',
+      'BULK_BOOKING_DONE',
     ]);
+  });
+
+  it('defines Milestone 4 enums for payouts, claims, and bulk booking', () => {
+    expect(Object.values(PayoutMethod)).toEqual(['BANK_NEFT', 'WALLET_CREDIT']);
+    expect(Object.values(ClaimStatus)).toEqual([
+      'SUBMITTED',
+      'UNDER_REVIEW',
+      'APPROVED',
+      'REJECTED',
+      'PAID',
+    ]);
+    expect(Object.values(ClaimReason)).toEqual(['LOST', 'DAMAGED']);
+    expect(Object.values(BulkJobStatus)).toEqual([
+      'QUEUED',
+      'PROCESSING',
+      'COMPLETED',
+      'PARTIAL_FAILURE',
+      'FAILED',
+    ]);
+    expect(Object.values(BulkRowStatus)).toEqual(['PENDING', 'BOOKED', 'FAILED']);
   });
 
   // ── Model existence ──────────────────────────────────
 
-  it('exposes all 16 data models (13 SRS tables + manifest_shipments + weight_discrepancies + notifications)', () => {
+  it('exposes all 20 data models (M1-M3 + GstInvoice, ShipmentClaim, BulkBookingJob, BulkBookingRow)', () => {
     const expected = [
       'User',
       'VendorProfile',
@@ -124,6 +152,10 @@ describe('Prisma Schema Validation', () => {
       'AuditLog',
       'WeightDiscrepancy',
       'Notification',
+      'GstInvoice',
+      'ShipmentClaim',
+      'BulkBookingJob',
+      'BulkBookingRow',
     ];
     const models = Object.values(Prisma.ModelName);
     for (const name of expected) {
@@ -143,11 +175,57 @@ describe('Prisma Schema Validation', () => {
       'gstInr',
       'declaredValue',
       'codAmount',
+      'carrierCodSettledInr',
     ];
     for (const name of currencyFields) {
       const field = shipment!.fields.find((f) => f.name === name);
       expect(field?.type, `${name} must be Decimal`).toBe('Decimal');
     }
+  });
+
+  it('uses Decimal (not Float) for all currency fields on GstInvoice, ShipmentClaim, and CodRemittance', () => {
+    const gstInvoice = Prisma.dmmf.datamodel.models.find((m) => m.name === 'GstInvoice');
+    for (const name of ['taxableAmountInr', 'cgstInr', 'sgstInr', 'igstInr', 'totalAmountInr']) {
+      const field = gstInvoice!.fields.find((f) => f.name === name);
+      expect(field?.type, `GstInvoice.${name} must be Decimal`).toBe('Decimal');
+    }
+
+    const claim = Prisma.dmmf.datamodel.models.find((m) => m.name === 'ShipmentClaim');
+    for (const name of [
+      'declaredValueInr',
+      'claimedAmountInr',
+      'liabilityCapInr',
+      'approvedAmountInr',
+    ]) {
+      const field = claim!.fields.find((f) => f.name === name);
+      expect(field?.type, `ShipmentClaim.${name} must be Decimal`).toBe('Decimal');
+    }
+
+    const remit = Prisma.dmmf.datamodel.models.find((m) => m.name === 'CodRemittance');
+    for (const name of ['totalCodInr', 'deductionsInr', 'netPayableInr']) {
+      const field = remit!.fields.find((f) => f.name === name);
+      expect(field?.type, `CodRemittance.${name} must be Decimal`).toBe('Decimal');
+    }
+  });
+
+  it('enforces uniqueness on M4 invoice, claim, remittance, and bulk job keys', () => {
+    const gstInvoice = Prisma.dmmf.datamodel.models.find((m) => m.name === 'GstInvoice');
+    expect(gstInvoice!.fields.find((f) => f.name === 'invoiceNumber')?.isUnique).toBe(true);
+    expect(gstInvoice!.fields.find((f) => f.name === 'shipmentId')?.isUnique).toBe(true);
+
+    const claim = Prisma.dmmf.datamodel.models.find((m) => m.name === 'ShipmentClaim');
+    expect(claim!.fields.find((f) => f.name === 'claimNumber')?.isUnique).toBe(true);
+    expect(claim!.fields.find((f) => f.name === 'shipmentId')?.isUnique).toBe(true);
+
+    const remit = Prisma.dmmf.datamodel.models.find((m) => m.name === 'CodRemittance');
+    expect(remit!.fields.find((f) => f.name === 'batchCode')?.isUnique).toBe(true);
+    expect(remit!.fields.find((f) => f.name === 'idempotencyKey')?.isUnique).toBe(true);
+
+    const bulkJob = Prisma.dmmf.datamodel.models.find((m) => m.name === 'BulkBookingJob');
+    expect(bulkJob!.uniqueFields).toContainEqual(['userId', 'idempotencyKey']);
+
+    const bulkRow = Prisma.dmmf.datamodel.models.find((m) => m.name === 'BulkBookingRow');
+    expect(bulkRow!.uniqueFields).toContainEqual(['jobId', 'rowIndex']);
   });
 
   it('uses Decimal for differentialInr and weights on WeightDiscrepancy', () => {

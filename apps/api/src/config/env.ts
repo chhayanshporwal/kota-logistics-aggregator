@@ -88,4 +88,19 @@ export const env = {
   get trackCacheTtlSec(): number {
     return parsePositiveOrZero(process.env.TRACK_CACHE_TTL_SEC, 30);
   },
+  get sellerGstin(): string {
+    return (process.env.MCA_SELLER_GSTIN || '08AABCM1234K1Z5').trim().toUpperCase();
+  },
+  get sellerLegalName(): string {
+    return (process.env.MCA_SELLER_LEGAL_NAME || 'MCA Logistics Kota Hub Pvt Ltd').trim();
+  },
+  get sellerStateCode(): string {
+    return (process.env.MCA_SELLER_STATE_CODE || '08').trim();
+  },
+  get sellerAddress(): string {
+    return (
+      process.env.MCA_SELLER_ADDRESS ||
+      'Plot 14, Vigyan Nagar Industrial Area, Kota, Rajasthan - 324005'
+    ).trim();
+  },
 };
