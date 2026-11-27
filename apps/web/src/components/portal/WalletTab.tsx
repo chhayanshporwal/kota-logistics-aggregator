@@ -1,8 +1,16 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
-import { AlertCircle, ArrowDownLeft, ArrowUpRight, PlusCircle, RefreshCw } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Banknote,
+  PlusCircle,
+  RefreshCw,
+} from 'lucide-react';
 import type {
+  CodRemittanceDto,
   PaymentStubProvider,
   WalletDto,
   WalletLedgerEntryDto,
@@ -36,6 +44,12 @@ export interface WalletTabProps {
   onRetry: () => void;
   onPageChange: (nextPage: number) => void;
   onTopupSuccess: (updatedWallet: WalletDto) => void;
+  showRemittances?: boolean;
+  remittances?: CodRemittanceDto[];
+  eligibleCodSummary?: { shipmentCount: number; totalCodInr: string } | null;
+  remittancesLoading?: boolean;
+  remittancesError?: string | null;
+  onRefreshRemittances?: () => void;
 }
 
 function generateIdempotencyKey(): string {
@@ -55,6 +69,12 @@ export function WalletTab({
   onRetry,
   onPageChange,
   onTopupSuccess,
+  showRemittances = false,
+  remittances = [],
+  eligibleCodSummary = null,
+  remittancesLoading = false,
+  remittancesError = null,
+  onRefreshRemittances,
 }: WalletTabProps) {
   const [amountInput, setAmountInput] = useState('1000');
   const [provider, setProvider] = useState<PaymentStubProvider>('RAZORPAY_STUB');
@@ -336,6 +356,144 @@ export function WalletTab({
           </div>
         )}
       </section>
+
+      {showRemittances && (
+        <section className="rounded-lg border border-border bg-surface">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+            <div>
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                <Banknote className="h-4 w-4 text-primary" aria-hidden="true" />
+                COD Remittances
+              </h2>
+              {eligibleCodSummary && (
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Unremitted Delivered COD: {eligibleCodSummary.shipmentCount} shipments (₹
+                  {eligibleCodSummary.totalCodInr})
+                </p>
+              )}
+            </div>
+            {onRefreshRemittances && (
+              <Button variant="ghost" size="sm" onClick={onRefreshRemittances}>
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Refresh
+              </Button>
+            )}
+          </div>
+
+          {remittancesLoading ? (
+            <div className="space-y-2 p-4" role="status" aria-busy="true">
+              <Skeleton className="h-14 w-full" />
+              <Skeleton className="h-14 w-full" />
+            </div>
+          ) : remittancesError ? (
+            <div
+              role="alert"
+              className="m-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive"
+            >
+              <span>{remittancesError}</span>
+              {onRefreshRemittances && (
+                <Button variant="outline" size="sm" onClick={onRefreshRemittances}>
+                  Retry
+                </Button>
+              )}
+            </div>
+          ) : remittances.length === 0 ? (
+            <div className="p-6 text-center">
+              <p className="text-sm font-medium text-foreground">No COD remittance batches yet</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Delivered COD shipments are reconciled into payout batches per carrier remit cycle.
+              </p>
+            </div>
+          ) : (
+            <>
+              <ul className="divide-y divide-border md:hidden">
+                {remittances.map((rem) => (
+                  <li key={rem.id} className="space-y-1.5 p-4 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-semibold text-foreground">
+                        {rem.batchCode}
+                      </span>
+                      <Badge
+                        variant={
+                          rem.status === 'PAID'
+                            ? 'success'
+                            : rem.status === 'FAILED'
+                              ? 'destructive'
+                              : 'warning'
+                        }
+                      >
+                        {rem.status}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center justify-between text-muted-foreground">
+                      <span>
+                        {rem.shipmentCount} orders • {rem.payoutMethod}
+                      </span>
+                      <span className="font-semibold text-foreground">₹{rem.netPayableInr}</span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Total COD ₹{rem.totalCodInr} • Dues ₹{rem.deductionsInr}
+                      {rem.utrNumber ? ` • UTR: ${rem.utrNumber}` : ''}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+
+              <div className="hidden md:block">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Batch Code</TableHead>
+                      <TableHead>Orders</TableHead>
+                      <TableHead className="text-right">Total COD</TableHead>
+                      <TableHead className="text-right">Dues Deducted</TableHead>
+                      <TableHead className="text-right">Net Payable</TableHead>
+                      <TableHead>Payout Mode / UTR</TableHead>
+                      <TableHead>Status</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {remittances.map((rem) => (
+                      <TableRow key={rem.id}>
+                        <TableCell className="font-mono text-xs font-semibold">
+                          {rem.batchCode}
+                        </TableCell>
+                        <TableCell className="text-xs">{rem.shipmentCount}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">
+                          ₹{rem.totalCodInr}
+                        </TableCell>
+                        <TableCell className="text-right font-mono text-xs text-muted-foreground">
+                          ₹{rem.deductionsInr}
+                        </TableCell>
+                        <TableCell className="text-right font-mono text-xs font-semibold">
+                          ₹{rem.netPayableInr}
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {rem.payoutMethod}
+                          {rem.utrNumber ? ` (${rem.utrNumber})` : ''}
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant={
+                              rem.status === 'PAID'
+                                ? 'success'
+                                : rem.status === 'FAILED'
+                                  ? 'destructive'
+                                  : 'warning'
+                            }
+                          >
+                            {rem.status}
+                          </Badge>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </>
+          )}
+        </section>
+      )}
     </div>
   );
 }

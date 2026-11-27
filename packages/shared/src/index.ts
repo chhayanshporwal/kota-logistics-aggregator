@@ -537,10 +537,13 @@ export interface CodRemittancePreviewDto {
   vendorName: string;
   businessName: string | null;
   eligibleShipmentCount: number;
+  carrierSettledCount: number;
+  carrierSettledInr: string;
   totalCodInr: string;
-  settledNegativeBalanceInr: string;
-  deductionsInr: string;
+  pendingDuesInr: string;
   netPayableInr: string;
+  maskedBankAccount: string | null;
+  ifscCode: string | null;
   shipments: Array<{
     id: string;
     orderNumber: string;
@@ -560,15 +563,20 @@ export interface CodRemittanceListResponseDto {
     total: number;
     totalPages: number;
   };
+  eligibleSummary?: {
+    shipmentCount: number;
+    totalCodInr: string;
+  };
 }
 
 export interface CarrierCodSettlementImportResultDto {
   matchedCount: number;
   unmatchedAwbs: string[];
-  varianceWarnings: Array<{
+  variances: Array<{
     awbNumber: string;
     expectedCodInr: string;
     settledInr: string;
+    diffInr: string;
   }>;
 }
 

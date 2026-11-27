@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { AlertTriangle, Bell, Calculator, Lock, Package, Wallet } from 'lucide-react';
 import type {
   CanonicalStatus,
+  CodRemittanceDto,
   CreateShipmentResponseDto,
   NdrCaseDto,
   NotificationDto,
@@ -23,6 +24,7 @@ import {
   fetchNdrCases,
   fetchNotifications,
   fetchShipments,
+  fetchVendorRemittances,
   fetchWalletLedger,
   fetchWalletSummary,
   getAccessToken,
@@ -70,6 +72,14 @@ export default function PortalPage() {
   const [notifications, setNotifications] = useState<NotificationDto[]>([]);
   const [ndrLoading, setNdrLoading] = useState(false);
   const [ndrError, setNdrError] = useState<string | null>(null);
+
+  const [remittances, setRemittances] = useState<CodRemittanceDto[]>([]);
+  const [eligibleCodSummary, setEligibleCodSummary] = useState<{
+    shipmentCount: number;
+    totalCodInr: string;
+  } | null>(null);
+  const [remittancesLoading, setRemittancesLoading] = useState(false);
+  const [remittancesError, setRemittancesError] = useState<string | null>(null);
 
   const [checkoutQuote, setCheckoutQuote] = useState<RateComparisonOptionDto | null>(null);
   const [checkoutQuery, setCheckoutQuery] = useState<RateQuerySnapshot | null>(null);
@@ -150,6 +160,22 @@ export default function PortalPage() {
       );
     } finally {
       setNdrLoading(false);
+    }
+  }, []);
+
+  const loadRemittances = useCallback(async () => {
+    setRemittancesLoading(true);
+    setRemittancesError(null);
+    try {
+      const res = await fetchVendorRemittances(1, 20);
+      setRemittances(res.remittances);
+      setEligibleCodSummary(res.eligibleSummary ?? null);
+    } catch (err) {
+      setRemittancesError(
+        err instanceof ApiError ? err.message : 'Failed to load COD remittances.',
+      );
+    } finally {
+      setRemittancesLoading(false);
     }
   }, []);
 
@@ -301,6 +327,13 @@ export default function PortalPage() {
                 aria-selected={selected}
                 onClick={() => {
                   setActiveTab(tab.key);
+                  if (
+                    tab.key === 'wallet' &&
+                    user &&
+                    (user.role === 'VENDOR' || user.role === 'SUPER_ADMIN')
+                  ) {
+                    void loadRemittances();
+                  }
                   if (tab.key === 'discrepancies' && user) {
                     void loadDiscrepancies();
                   }
@@ -350,6 +383,12 @@ export default function PortalPage() {
                   setWallet(updatedWallet);
                   void loadWallet(1);
                 }}
+                showRemittances={user.role === 'VENDOR' || user.role === 'SUPER_ADMIN'}
+                remittances={remittances}
+                eligibleCodSummary={eligibleCodSummary}
+                remittancesLoading={remittancesLoading}
+                remittancesError={remittancesError}
+                onRefreshRemittances={() => void loadRemittances()}
               />
             ) : (
               <div className="rounded-lg border border-border bg-surface p-8 text-center">

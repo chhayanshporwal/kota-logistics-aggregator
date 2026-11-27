@@ -1,6 +1,10 @@
 import type {
   CanonicalStatus,
+  CarrierCodSettlementImportResultDto,
   CarrierSegment,
+  CodRemittanceDto,
+  CodRemittanceListResponseDto,
+  CodRemittancePreviewDto,
   CreateShipmentRequestDto,
   CreateShipmentResponseDto,
   DiscrepancyStatus,
@@ -15,11 +19,13 @@ import type {
   NotificationDto,
   PaymentInitiateRequestDto,
   PaymentInitiateResponseDto,
+  PayoutMethod,
   PendingHandoverGroupDto,
   RateCompareRequestDto,
   RateCompareResponseDto,
   RateZone,
   PublicTrackingDto,
+  RemittanceStatus,
   ServiceType,
   ShipmentCancelResponseDto,
   ShipmentDto,
@@ -699,4 +705,88 @@ export async function markNotificationReadApi(id: string): Promise<NotificationD
     { method: 'POST' },
   );
   return data.notification;
+}
+
+// ── Milestone 4 COD Remittance APIs ────────────────────
+
+export async function fetchVendorRemittances(
+  page = 1,
+  limit = 20,
+): Promise<CodRemittanceListResponseDto> {
+  const query = new URLSearchParams({ page: String(page), limit: String(limit) });
+  return apiFetch<CodRemittanceListResponseDto>(`/api/v1/remittances?${query.toString()}`);
+}
+
+export async function fetchAdminRemittancePreviews(): Promise<CodRemittancePreviewDto[]> {
+  const data = await apiFetch<{ previews: CodRemittancePreviewDto[] }>(
+    '/api/v1/admin/remittances/preview',
+  );
+  return data.previews;
+}
+
+export async function importAdminCarrierSettlementCsv(
+  file: File,
+): Promise<CarrierCodSettlementImportResultDto> {
+  const formData = new FormData();
+  formData.append('file', file);
+  return apiFetch<CarrierCodSettlementImportResultDto>('/api/v1/admin/remittances/import', {
+    method: 'POST',
+    body: formData,
+  });
+}
+
+export async function fetchAdminRemittances(params?: {
+  status?: RemittanceStatus | '';
+  page?: number;
+  limit?: number;
+}): Promise<CodRemittanceListResponseDto> {
+  const query = new URLSearchParams();
+  if (params?.status) query.set('status', params.status);
+  if (params?.page) query.set('page', String(params.page));
+  if (params?.limit) query.set('limit', String(params.limit));
+  const qs = query.toString();
+  return apiFetch<CodRemittanceListResponseDto>(
+    `/api/v1/admin/remittances${qs ? `?${qs}` : ''}`,
+  );
+}
+
+export async function createAdminRemittanceBatch(
+  payload: { vendorUserId: string; shipmentIds?: string[]; notes?: string },
+  idempotencyKey: string,
+): Promise<{ remittance: CodRemittanceDto; idempotentReplay: boolean }> {
+  return apiFetch<{ remittance: CodRemittanceDto; idempotentReplay: boolean }>(
+    '/api/v1/admin/remittances',
+    {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function settleAdminRemittanceBatch(
+  batchId: string,
+  payload: { payoutMethod: PayoutMethod; utrNumber?: string; notes?: string },
+): Promise<{ remittance: CodRemittanceDto; idempotentReplay: boolean }> {
+  return apiFetch<{ remittance: CodRemittanceDto; idempotentReplay: boolean }>(
+    `/api/v1/admin/remittances/${batchId}/settle`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function downloadAdminRemittanceNeftCsv(
+  batchId: string,
+): Promise<{ blob: Blob; filename: string }> {
+  const res = await fetchWithAuthRetry(`/api/v1/admin/remittances/${batchId}/neft-csv`);
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] ?? `neft-${batchId}.csv`;
+  const blob = await res.blob();
+  return { blob, filename };
 }
