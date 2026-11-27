@@ -190,12 +190,15 @@ export function addBusinessDaysIso(startDate: Date, businessDays: number): strin
   return date.toISOString().slice(0, 10);
 }
 
-export type CarrierWithConfigAndCards = Carrier & {
+export type CarrierWithConfig = Carrier & {
   config: CarrierConfig | null;
+};
+
+export type CarrierWithConfigAndCards = CarrierWithConfig & {
   rateCards: RateCard[];
 };
 
-export function buildWeightRules(carrier: CarrierWithConfigAndCards): CarrierWeightRules {
+export function buildWeightRules(carrier: CarrierWithConfig): CarrierWeightRules {
   const cfg = carrier.config!;
   return {
     volumetricDivisor: cfg.volumetricDivisor,
@@ -253,7 +256,7 @@ function getRateCardQuotes(
 }
 
 export function resolveCarrierAdapter(
-  carrier: CarrierWithConfigAndCards,
+  carrier: CarrierWithConfig,
   registry?: CarrierRegistry,
 ): ICarrierAdapter | null {
   if (registry?.has(carrier.code)) {

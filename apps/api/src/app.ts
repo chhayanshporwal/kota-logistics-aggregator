@@ -8,6 +8,7 @@ import { adminCarriersRouter } from './routes/adminCarriers.routes';
 import { ratesRouter } from './routes/rates.routes';
 import { walletRouter } from './routes/wallet.routes';
 import { shipmentsRouter } from './routes/shipments.routes';
+import { webhooksRouter, type RequestWithRawBody } from './routes/webhooks.routes';
 import { authenticate, requireRole } from './middleware/auth';
 
 const app = express();
@@ -19,7 +20,14 @@ app.use(
     credentials: true,
   }),
 );
-app.use(express.json({ limit: '2mb' }));
+app.use(
+  express.json({
+    limit: '2mb',
+    verify: (req, _res, buf) => {
+      (req as RequestWithRawBody).rawBody = buf;
+    },
+  }),
+);
 app.use(express.text({ type: 'text/csv', limit: '2mb' }));
 
 app.get('/health', (_req, res) => {
@@ -31,6 +39,7 @@ app.use('/api/v1/admin/carriers', adminCarriersRouter);
 app.use('/api/v1/rates', ratesRouter);
 app.use('/api/v1/wallet', walletRouter);
 app.use('/api/v1/shipments', shipmentsRouter);
+app.use('/api/v1/webhooks', webhooksRouter);
 
 // Admin RBAC smoke-check route
 app.get('/api/v1/admin/ping', authenticate, requireRole('SUPER_ADMIN'), (req, res) => {
