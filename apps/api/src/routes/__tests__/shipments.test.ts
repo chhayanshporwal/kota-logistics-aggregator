@@ -141,6 +141,14 @@ describe('Shipments: Booking, e-Way Bill, 4x6 PDF Label & Cancellation', () => {
       }
       const shipmentIds = shipments.map((s) => s.id);
       if (shipmentIds.length > 0) {
+        const invoices = await prisma.gstInvoice.findMany({
+          where: { shipmentId: { in: shipmentIds } },
+          select: { pdfUrl: true },
+        });
+        for (const inv of invoices) {
+          await fs.rm(path.join(env.storageLocalPath, inv.pdfUrl), { force: true }).catch(() => undefined);
+        }
+        await prisma.gstInvoice.deleteMany({ where: { shipmentId: { in: shipmentIds } } });
         await prisma.trackingEvent.deleteMany({ where: { shipmentId: { in: shipmentIds } } });
         await prisma.shipment.deleteMany({ where: { id: { in: shipmentIds } } });
       }

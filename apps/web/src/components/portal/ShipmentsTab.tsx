@@ -6,6 +6,7 @@ import {
   AlertCircle,
   Ban,
   Download,
+  FileText,
   MapPin,
   Package,
   RefreshCw,
@@ -22,6 +23,7 @@ import {
   ApiError,
   cancelShipment,
   createReverseReturnApi,
+  downloadShipmentInvoiceBlob,
   downloadShipmentLabelBlob,
 } from '@/lib/api';
 import { Badge } from '@/components/ui/Badge';
@@ -85,6 +87,7 @@ export function ShipmentsTab({
 }: ShipmentsTabProps) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [downloadingInvoiceId, setDownloadingInvoiceId] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   const [returnTarget, setReturnTarget] = useState<ShipmentDto | null>(null);
@@ -109,6 +112,26 @@ export function ShipmentsTab({
       setActionError(err instanceof ApiError ? err.message : 'Unable to download 4×6 label PDF.');
     } finally {
       setDownloadingId(null);
+    }
+  }
+
+  async function handleDownloadInvoice(shipment: ShipmentDto) {
+    setActionError(null);
+    setDownloadingInvoiceId(shipment.id);
+    try {
+      const { blob, filename } = await downloadShipmentInvoiceBlob(shipment.id);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Unable to download GST Tax Invoice PDF.');
+    } finally {
+      setDownloadingInvoiceId(null);
     }
   }
 
@@ -259,6 +282,17 @@ export function ShipmentsTab({
                       {downloadingId === s.id ? 'Downloading...' : 'Download 4×6 Label'}
                     </Button>
                   )}
+                  {s.canonicalStatus !== 'CANCELLED' && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={downloadingInvoiceId === s.id}
+                      onClick={() => void handleDownloadInvoice(s)}
+                    >
+                      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                      {downloadingInvoiceId === s.id ? 'Generating...' : 'Tax Invoice'}
+                    </Button>
+                  )}
                   {isCancellable(s.canonicalStatus) && (
                     <Button
                       variant="destructive"
@@ -329,7 +363,7 @@ export function ShipmentsTab({
                       ₹{s.customerPriceInr}
                     </TableCell>
                     <TableCell className="text-right">
-                      <div className="flex justify-end gap-2">
+                      <div className="flex flex-wrap justify-end gap-1.5">
                         <Link
                           href={`/track/${encodeURIComponent(s.awbNumber ?? s.orderNumber)}`}
                           className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-foreground hover:bg-surface-muted"
@@ -346,6 +380,17 @@ export function ShipmentsTab({
                           >
                             <Download className="h-3.5 w-3.5" aria-hidden="true" />
                             {downloadingId === s.id ? 'Downloading...' : '4×6 Label'}
+                          </Button>
+                        )}
+                        {s.canonicalStatus !== 'CANCELLED' && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={downloadingInvoiceId === s.id}
+                            onClick={() => void handleDownloadInvoice(s)}
+                          >
+                            <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                            {downloadingInvoiceId === s.id ? 'Generating...' : 'Tax Invoice'}
                           </Button>
                         )}
                         {isCancellable(s.canonicalStatus) && (

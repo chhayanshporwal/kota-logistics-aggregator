@@ -10,6 +10,7 @@ import {
   discrepanciesRouter,
 } from './routes/discrepancies.routes';
 import { hubRouter } from './routes/hub.routes';
+import { adminInvoicesRouter, invoicesRouter } from './routes/invoices.routes';
 import { ndrRouter } from './routes/ndr.routes';
 import { notificationsRouter } from './routes/notifications.routes';
 import { ratesRouter } from './routes/rates.routes';
@@ -45,8 +46,10 @@ app.get('/health', (_req, res) => {
 app.use('/api/v1/auth', authRouter);
 app.use('/api/v1/admin/carriers', adminCarriersRouter);
 app.use('/api/v1/admin/discrepancies', adminDiscrepanciesRouter);
+app.use('/api/v1/admin/invoices', adminInvoicesRouter);
 app.use('/api/v1/discrepancies', discrepanciesRouter);
 app.use('/api/v1/hub', hubRouter);
+app.use('/api/v1/invoices', invoicesRouter);
 app.use('/api/v1/ndr', ndrRouter);
 app.use('/api/v1/notifications', notificationsRouter);
 app.use('/api/v1/rates', ratesRouter);

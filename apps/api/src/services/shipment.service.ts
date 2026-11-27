@@ -20,6 +20,7 @@ import { env } from '../config/env';
 import { prisma } from '../db/prisma';
 import { createStorageAdapter, type IStorageAdapter } from '../storage/storage.adapter';
 import { generateAndStoreShippingLabel } from './label.service';
+import { ensureInvoiceForShipment } from './invoice.service';
 import { PaymentGatewayError, verifyPaymentSignature } from './paymentGateway.stub';
 import {
   getAuthoritativeQuoteForBooking,
@@ -508,6 +509,13 @@ export async function createShipmentBooking(
 
     return updated;
   });
+
+  // Best-effort auto-issue GST tax invoice on booking finalization (lazy fallback on download)
+  try {
+    await ensureInvoiceForShipment(finalized.id, storage);
+  } catch (err) {
+    console.warn(`Best-effort GST invoice issuance skipped for ${finalized.orderNumber}:`, err);
+  }
 
   const wallet = await getWalletSummary(dbUser.id);
   return {

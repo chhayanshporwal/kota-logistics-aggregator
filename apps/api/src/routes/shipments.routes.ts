@@ -12,6 +12,10 @@ import {
   ShipmentError,
 } from '../services/shipment.service';
 import {
+  getShipmentInvoicePdfForActor,
+  InvoiceError,
+} from '../services/invoice.service';
+import {
   createReversePickupBooking,
   reverseReturnSchema,
 } from '../services/ndrReturn.service';
@@ -23,7 +27,7 @@ const router = Router();
 const uuidSchema = z.string().uuid('Invalid shipment ID');
 
 function handleServiceError(res: Response, err: unknown): boolean {
-  if (err instanceof ShipmentError || err instanceof WalletError) {
+  if (err instanceof ShipmentError || err instanceof WalletError || err instanceof InvoiceError) {
     res.status(err.statusCode).json({ error: err.message, code: err.code });
     return true;
   }
@@ -124,6 +128,31 @@ router.get(
       );
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+      res.send(pdfBuffer);
+    } catch (err) {
+      if (handleServiceError(res, err)) return;
+      throw err;
+    }
+  }),
+);
+
+router.get(
+  '/:id/invoice',
+  requireRole('RETAIL_CUSTOMER', 'VENDOR', 'SUPER_ADMIN'),
+  wrap(async (req, res) => {
+    const idCheck = uuidSchema.safeParse(req.params.id);
+    if (!idCheck.success) {
+      res.status(400).json({ error: 'Invalid shipment ID' });
+      return;
+    }
+
+    try {
+      const { filename, pdfBuffer } = await getShipmentInvoicePdfForActor(
+        { userId: req.user!.userId, role: req.user!.role },
+        idCheck.data,
+      );
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
       res.send(pdfBuffer);
     } catch (err) {
       if (handleServiceError(res, err)) return;

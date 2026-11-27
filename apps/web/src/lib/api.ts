@@ -4,6 +4,7 @@ import type {
   CreateShipmentRequestDto,
   CreateShipmentResponseDto,
   DiscrepancyStatus,
+  GstInvoiceListResponseDto,
   HubManifestDto,
   HubManifestListResponseDto,
   IntegrationMode,
@@ -417,6 +418,44 @@ export async function downloadShipmentLabelBlob(
   const disposition = res.headers.get('content-disposition') ?? '';
   const match = disposition.match(/filename="?([^"]+)"?/i);
   const filename = match?.[1] ?? `label-${id}.pdf`;
+  const blob = await res.blob();
+  return { blob, filename };
+}
+
+export async function downloadShipmentInvoiceBlob(
+  id: string,
+): Promise<{ blob: Blob; filename: string }> {
+  const res = await fetchWithAuthRetry(`/api/v1/shipments/${id}/invoice`);
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] ?? `invoice-${id}.pdf`;
+  const blob = await res.blob();
+  return { blob, filename };
+}
+
+export async function fetchInvoices(page = 1, limit = 20): Promise<GstInvoiceListResponseDto> {
+  const query = new URLSearchParams({ page: String(page), limit: String(limit) });
+  return apiFetch<GstInvoiceListResponseDto>(`/api/v1/invoices?${query.toString()}`);
+}
+
+export async function downloadAdminInvoicesCsv(params?: {
+  from?: string;
+  to?: string;
+}): Promise<{ blob: Blob; filename: string }> {
+  const query = new URLSearchParams();
+  if (params?.from) query.set('from', params.from);
+  if (params?.to) query.set('to', params.to);
+  const qs = query.toString();
+  const res = await fetchWithAuthRetry(`/api/v1/admin/invoices/export${qs ? `?${qs}` : ''}`);
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] ?? 'gst-invoices.csv';
   const blob = await res.blob();
   return { blob, filename };
 }

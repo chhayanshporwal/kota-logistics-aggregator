@@ -443,4 +443,76 @@ describe('Customer & Vendor Portal (/portal)', () => {
     const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
     expect(headings).toEqual(['Blue Dart', 'DTDC']);
   });
+
+  it('downloads GST Tax Invoice PDF via Bearer header from ShipmentsTab', async () => {
+    setAuthSession('user-tok', 'user-ref', {
+      id: 'user-1',
+      role: 'VENDOR',
+      name: 'Kota Traders',
+      email: 'vendor@mca-kota.in',
+      phone: '9829012345',
+      kycStatus: 'APPROVED',
+      isActive: true,
+    });
+
+    const shipment = makeShipment({ canonicalStatus: 'DELIVERED' });
+
+    const createObjectUrlSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:mock-invoice-url');
+    const revokeObjectUrlSpy = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => undefined);
+
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ wallet: makeWallet('5000.00') }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            entries: [],
+            pagination: { page: 1, limit: 15, total: 0, totalPages: 0 },
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            shipments: [shipment],
+            pagination: { page: 1, limit: 25, total: 1, totalPages: 1 },
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(new Blob(['%PDF-1.4 mock invoice'], { type: 'application/pdf' }), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': 'attachment; filename="invoice-INV-FY2627-000001.pdf"',
+          },
+        }),
+      );
+
+    const user = userEvent.setup();
+    render(<PortalPage />);
+
+    await user.click(screen.getByRole('tab', { name: /Shipments/i }));
+    expect(await screen.findAllByText('DTDC-1234567890')).not.toHaveLength(0);
+
+    const invoiceBtns = screen.getAllByRole('button', { name: /Tax Invoice/i });
+    await user.click(invoiceBtns[0]);
+
+    await waitFor(() => expect(createObjectUrlSpy).toHaveBeenCalledTimes(1));
+    const invoiceCall = fetchMock.mock.calls.find(([url]) =>
+      String(url).includes('/api/v1/shipments/ship-1/invoice'),
+    );
+    expect(invoiceCall).toBeDefined();
+    expect(String(invoiceCall![0])).not.toContain('token=');
+    expect(new Headers(invoiceCall![1]?.headers).get('Authorization')).toBe('Bearer user-tok');
+    expect(revokeObjectUrlSpy).toHaveBeenCalled();
+  });
 });

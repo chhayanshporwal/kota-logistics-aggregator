@@ -84,6 +84,9 @@ describe('Kota Hub Inward Scan & Weight Discrepancy (/api/v1/hub/scan/inward)', 
     await closeRedisConnections();
 
     if (createdShipmentIds.length > 0) {
+      await prisma.gstInvoice.deleteMany({
+        where: { shipmentId: { in: createdShipmentIds } },
+      });
       await prisma.weightDiscrepancy.deleteMany({
         where: { shipmentId: { in: createdShipmentIds } },
       });
