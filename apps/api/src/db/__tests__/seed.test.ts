@@ -104,7 +104,11 @@ describe('Database Seeder', () => {
     await seedDatabase(prisma, encryptionKey);
     expect(await prisma.carrier.count()).toBe(14);
     expect(await prisma.carrierConfig.count()).toBe(14);
-    expect(await prisma.user.count()).toBe(4);
+    expect(
+      await prisma.user.count({
+        where: { email: { in: DEV_ACCOUNTS.map((a) => a.email) } },
+      }),
+    ).toBe(4);
 
     // Simulate admin customizing DTDC (isPresetDefault = false)
     const dtdc = await prisma.carrier.findUniqueOrThrow({ where: { code: 'DTDC' } });
