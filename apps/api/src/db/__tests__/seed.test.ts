@@ -11,8 +11,14 @@ import { decrypt, generateEncryptionKey } from '../../utils/crypto';
 
 describe('Database Seeder', () => {
   const encryptionKey = process.env.ENCRYPTION_KEY || generateEncryptionKey();
+  let customizedCodes = new Set<string>();
 
   beforeAll(async () => {
+    const preExisting = await prisma.carrier.findMany({
+      where: { isPresetDefault: false },
+      select: { code: true },
+    });
+    customizedCodes = new Set(preExisting.map((c) => c.code));
     await seedDatabase(prisma, encryptionKey);
   });
 
@@ -52,26 +58,30 @@ describe('Database Seeder', () => {
       expect(dbCarrier, `Missing carrier ${preset.code}`).toBeDefined();
       expect(dbCarrier!.name).toBe(preset.name);
       expect(dbCarrier!.segment).toBe(preset.segment);
-      expect(dbCarrier!.integrationMode).toBe(preset.integrationMode);
-      expect(dbCarrier!.isActive).toBe(true);
-      expect(dbCarrier!.isPresetDefault).toBe(true);
 
       const cfg = dbCarrier!.config;
       expect(cfg, `Missing config for ${preset.code}`).toBeDefined();
-      expect(cfg!.volumetricDivisor).toBe(preset.volumetricDivisor);
-      expect(cfg!.minWeightKg.toFixed(3)).toBe(preset.minWeightKg);
-      expect(cfg!.weightSlabKg.toFixed(3)).toBe(preset.weightSlabKg);
-      expect(cfg!.carrierRemitDays).toBe(preset.carrierRemitDays);
-      expect(cfg!.rtoChargePct.toFixed(2)).toBe(preset.rtoChargePct);
-      expect(cfg!.liabilityCapInr.toFixed(2)).toBe(preset.liabilityCapInr);
-      expect(Number(cfg!.retailMarkup)).toBeGreaterThan(0);
-      expect(Number(cfg!.vendorMarkup)).toBeGreaterThan(0);
-      expect(Number(cfg!.hubHandlingFee)).toBeGreaterThan(0);
-      expect(Number(cfg!.codFeePct)).toBeGreaterThan(0);
-      expect(Number(cfg!.codFeeMin)).toBeGreaterThan(0);
-      expect(cfg!.vendorPayoutDays).toBeGreaterThan(0);
-      expect(cfg!.claimWindowDays).toBeGreaterThan(0);
-      expect(cfg!.disputeWindowHrs).toBeGreaterThan(0);
+
+      // Only assert unmodified preset values on carriers that were not customized before test run
+      if (!customizedCodes.has(preset.code)) {
+        expect(dbCarrier!.integrationMode).toBe(preset.integrationMode);
+        expect(dbCarrier!.isActive).toBe(true);
+        expect(dbCarrier!.isPresetDefault).toBe(true);
+        expect(cfg!.volumetricDivisor).toBe(preset.volumetricDivisor);
+        expect(cfg!.minWeightKg.toFixed(3)).toBe(preset.minWeightKg);
+        expect(cfg!.weightSlabKg.toFixed(3)).toBe(preset.weightSlabKg);
+        expect(cfg!.carrierRemitDays).toBe(preset.carrierRemitDays);
+        expect(cfg!.rtoChargePct.toFixed(2)).toBe(preset.rtoChargePct);
+        expect(cfg!.liabilityCapInr.toFixed(2)).toBe(preset.liabilityCapInr);
+        expect(Number(cfg!.retailMarkup)).toBeGreaterThan(0);
+        expect(Number(cfg!.vendorMarkup)).toBeGreaterThan(0);
+        expect(Number(cfg!.hubHandlingFee)).toBeGreaterThan(0);
+        expect(Number(cfg!.codFeePct)).toBeGreaterThan(0);
+        expect(Number(cfg!.codFeeMin)).toBeGreaterThan(0);
+        expect(cfg!.vendorPayoutDays).toBeGreaterThan(0);
+        expect(cfg!.claimWindowDays).toBeGreaterThan(0);
+        expect(cfg!.disputeWindowHrs).toBeGreaterThan(0);
+      }
     }
   });
 

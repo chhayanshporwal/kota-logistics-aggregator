@@ -1,3 +1,26 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+:root {
+  --background: 210 20% 98%;
+  --foreground: 222 47% 11%;
+  --surface: 0 0% 100%;
+  --surface-muted: 210 20% 96%;
+  --border: 214 20% 88%;
+  --muted-foreground: 215 16% 45%;
+  --primary: 197 71% 24%;
+  --primary-foreground: 0 0% 100%;
+  --warning: 45 93% 94%;
+  --warning-foreground: 32 81% 29%;
+  --warning-border: 41 84% 72%;
+  --success: 152 60% 92%;
+  --success-foreground: 155 75% 24%;
+  --destructive: 0 84% 60%;
+  --destructive-foreground: 0 0% 100%;
+}
+
+body {
+  background-color: hsl(var(--background));
+  color: hsl(var(--foreground));
+}
