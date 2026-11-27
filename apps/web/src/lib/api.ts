@@ -4,11 +4,14 @@ import type {
   CreateShipmentRequestDto,
   CreateShipmentResponseDto,
   DiscrepancyStatus,
+  HubManifestDto,
+  HubManifestListResponseDto,
   IntegrationMode,
   KycStatus,
   MarkupType,
   PaymentInitiateRequestDto,
   PaymentInitiateResponseDto,
+  PendingHandoverGroupDto,
   RateCompareRequestDto,
   RateCompareResponseDto,
   RateZone,
@@ -497,4 +500,51 @@ export async function resolveAdminDiscrepancyApi(
       body: JSON.stringify(payload),
     },
   );
+}
+
+// ── Milestone 3 Hub Manifest APIs ──────────────────────
+
+export async function fetchPendingHandover(): Promise<PendingHandoverGroupDto[]> {
+  const data = await apiFetch<{ groups: PendingHandoverGroupDto[] }>(
+    '/api/v1/hub/pending-handover',
+  );
+  return data.groups;
+}
+
+export async function fetchHubManifests(params?: {
+  carrierId?: string;
+  page?: number;
+  limit?: number;
+}): Promise<HubManifestListResponseDto> {
+  const query = new URLSearchParams();
+  if (params?.carrierId) query.set('carrierId', params.carrierId);
+  if (params?.page) query.set('page', String(params.page));
+  if (params?.limit) query.set('limit', String(params.limit));
+  const qs = query.toString();
+  return apiFetch<HubManifestListResponseDto>(`/api/v1/hub/manifests${qs ? `?${qs}` : ''}`);
+}
+
+export async function createHubManifestApi(payload: {
+  carrierId: string;
+  shipmentIds: string[];
+}): Promise<HubManifestDto> {
+  const data = await apiFetch<{ manifest: HubManifestDto }>('/api/v1/hub/manifests', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return data.manifest;
+}
+
+export async function downloadManifestPdfBlob(
+  id: string,
+): Promise<{ blob: Blob; filename: string }> {
+  const res = await fetchWithAuthRetry(`/api/v1/hub/manifests/${id}/pdf`);
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] ?? `manifest-${id}.pdf`;
+  const blob = await res.blob();
+  return { blob, filename };
 }

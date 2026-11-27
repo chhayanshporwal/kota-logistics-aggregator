@@ -406,6 +406,25 @@ export interface HubManifestDto {
   createdAt: string;
 }
 
+export interface PendingHandoverGroupDto {
+  carrierId: string;
+  carrierCode: string;
+  carrierName: string;
+  parcelCount: number;
+  totalWeightKg: string;
+  shipments: ShipmentDto[];
+}
+
+export interface HubManifestListResponseDto {
+  manifests: HubManifestDto[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
 export interface NdrCaseDto {
   id: string;
   shipmentId: string;

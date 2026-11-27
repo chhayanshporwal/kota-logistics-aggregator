@@ -7,6 +7,7 @@ import { ClipboardList, Lock, RotateCcw, ScanBarcode } from 'lucide-react';
 import { clearAuthSession, getAccessToken, getStoredUser, type AuthUser } from '@/lib/api';
 import { HubHeader } from '@/components/hub/HubHeader';
 import { InwardScanTab } from '@/components/hub/InwardScanTab';
+import { ManifestsTab } from '@/components/hub/ManifestsTab';
 import { Skeleton } from '@/components/ui/Skeleton';
 
 type HubTabKey = 'inward' | 'manifests' | 'rto';
@@ -116,14 +117,8 @@ export default function HubPage() {
         )}
 
         {activeTab === 'manifests' && (
-          <div
-            role="tabpanel"
-            aria-labelledby="hub-tab-manifests"
-            className="rounded-lg border border-border bg-surface p-8 text-center text-xs text-muted-foreground"
-          >
-            <ClipboardList className="mx-auto mb-2 h-8 w-8" aria-hidden="true" />
-            <p className="text-sm font-medium text-foreground">Carrier Consolidation &amp; Manifests</p>
-            <p className="mt-1">Handover manifest bundling and PDF generation will be wired in Slice 5.</p>
+          <div role="tabpanel" aria-labelledby="hub-tab-manifests">
+            <ManifestsTab />
           </div>
         )}
 
