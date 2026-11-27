@@ -83,7 +83,7 @@ export const WALLET_LEDGER_CATEGORIES = [
 export type WalletLedgerCategory = (typeof WALLET_LEDGER_CATEGORIES)[number];
 
 /** Smart routing tags per SRS FR-RATE-06 */
-export const RATE_SMART_TAGS = ['Cheapest', 'Fastest', 'Recommended'] as const;
+export const RATE_SMART_TAGS = ['CHEAPEST', 'FASTEST', 'RECOMMENDED'] as const;
 export type RateSmartTag = (typeof RATE_SMART_TAGS)[number];
 
 /** Vendor KYC status per SRS FR-AUTH-03 */
@@ -96,10 +96,12 @@ import type { AddressInfo, DimensionsCm } from './carrier';
 // ── Milestone 2 DTOs: Rate Comparison ──────────────────
 
 export interface RateCompareRequestDto {
-  originPin: string;
-  destPin: string;
-  deadWeightKg: number;
-  dimensionsCm?: DimensionsCm;
+  originPincode?: string;
+  destinationPincode: string;
+  weightKg: number;
+  lengthCm?: number;
+  widthCm?: number;
+  heightCm?: number;
   paymentMode: PaymentMode;
   declaredValueInr: number;
   codAmountInr?: number;
@@ -112,7 +114,7 @@ export interface RateComparisonOptionDto {
   carrierName: string;
   segment: CarrierSegment;
   integrationMode: IntegrationMode;
-  rateSource: 'API' | 'RATE_CARD';
+  source: 'API' | 'RATE_CARD';
   serviceType: ServiceType;
   serviceName: string;
   zone: RateZone;
@@ -130,6 +132,7 @@ export interface RateComparisonOptionDto {
   eddMinDays: number;
   eddMaxDays: number;
   passThroughEdd: string;
+  estimatedDeliveryDate: string;
   tags: RateSmartTag[];
   recommendedScore: number;
 }
@@ -142,9 +145,12 @@ export interface RateComparisonFailureDto {
 
 export interface RateCompareResponseDto {
   pricingTier: 'RETAIL' | 'VENDOR';
+  originPincode: string;
+  destinationPincode: string;
   zone: RateZone;
   options: RateComparisonOptionDto[];
-  unavailableCarriers: RateComparisonFailureDto[];
+  skippedCarriers: RateComparisonFailureDto[];
+  warnings: string[];
 }
 
 // ── Milestone 2 DTOs: Wallet & Ledger ──────────────────
