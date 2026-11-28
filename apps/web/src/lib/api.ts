@@ -1,6 +1,10 @@
 import type {
   AdminAnalyticsOverviewDto,
+  AdminShipmentDetailDto,
+  AdminShipmentListResponseDto,
+  AdminShipmentWindow,
   AnalyticsWindow,
+  BookingChannel,
   BulkBookingJobDetailDto,
   BulkBookingJobDto,
   BulkBookingJobListResponseDto,
@@ -12,10 +16,12 @@ import type {
   CodRemittanceDto,
   CodRemittanceListResponseDto,
   CodRemittancePreviewDto,
+  CounterPaymentMode,
   CreateShipmentRequestDto,
   CreateShipmentResponseDto,
   DiscrepancyStatus,
   GstInvoiceListResponseDto,
+  HubCounterBookingsResponseDto,
   HubManifestDto,
   HubManifestListResponseDto,
   IntegrationMode,
@@ -26,6 +32,7 @@ import type {
   NotificationDto,
   PaymentInitiateRequestDto,
   PaymentInitiateResponseDto,
+  PaymentMode,
   PayoutMethod,
   PendingHandoverGroupDto,
   RateCompareRequestDto,
@@ -45,6 +52,8 @@ import type {
   WalletSummaryResponseDto,
   WalletTopupRequestDto,
   WalletTopupResponseDto,
+  WalkInCounterBookingRequestDto,
+  WalkInCounterBookingResponseDto,
   WeightDiscrepancyDto,
 } from '@mca/shared';
 
@@ -936,4 +945,126 @@ export async function fetchBulkBookingJobDetail(
   jobId: string,
 ): Promise<{ job: BulkBookingJobDetailDto }> {
   return apiFetch<{ job: BulkBookingJobDetailDto }>(`/api/v1/shipments/bulk/${jobId}`);
+}
+
+// ── Admin Shipments & Per-Carrier Records APIs ─────────
+
+export interface AdminShipmentsFilterParams {
+  carrierId?: string;
+  status?: CanonicalStatus | '';
+  paymentMode?: PaymentMode | '';
+  bookingChannel?: BookingChannel | '';
+  window?: AdminShipmentWindow;
+  from?: string;
+  to?: string;
+  search?: string;
+  page?: number;
+  limit?: number;
+}
+
+function buildAdminShipmentsQuery(
+  params: AdminShipmentsFilterParams = {},
+  includePagination = true,
+): string {
+  const query = new URLSearchParams();
+  if (params.carrierId) query.set('carrierId', params.carrierId);
+  if (params.status) query.set('status', params.status);
+  if (params.paymentMode) query.set('paymentMode', params.paymentMode);
+  if (params.bookingChannel) query.set('bookingChannel', params.bookingChannel);
+  if (params.window) query.set('window', params.window);
+  if (params.from) query.set('from', params.from);
+  if (params.to) query.set('to', params.to);
+  if (params.search?.trim()) query.set('search', params.search.trim());
+  if (includePagination && params.page) query.set('page', String(params.page));
+  if (includePagination && params.limit) query.set('limit', String(params.limit));
+  return query.toString();
+}
+
+export async function fetchAdminShipments(
+  params: AdminShipmentsFilterParams = {},
+): Promise<AdminShipmentListResponseDto> {
+  const qs = buildAdminShipmentsQuery(params, true);
+  return apiFetch<AdminShipmentListResponseDto>(
+    `/api/v1/admin/shipments${qs ? `?${qs}` : ''}`,
+  );
+}
+
+export async function fetchAdminShipmentDetail(id: string): Promise<AdminShipmentDetailDto> {
+  const data = await apiFetch<{ shipment: AdminShipmentDetailDto }>(`/api/v1/admin/shipments/${id}`);
+  return data.shipment;
+}
+
+export async function cancelAdminShipment(
+  id: string,
+  reason: string,
+): Promise<{ shipment: AdminShipmentDetailDto; refundedInr: string }> {
+  return apiFetch<{ shipment: AdminShipmentDetailDto; refundedInr: string }>(
+    `/api/v1/admin/shipments/${id}/cancel`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    },
+  );
+}
+
+export async function downloadAdminShipmentsCsv(
+  params: AdminShipmentsFilterParams = {},
+): Promise<{ blob: Blob; filename: string }> {
+  const qs = buildAdminShipmentsQuery(params, false);
+  const res = await fetchWithAuthRetry(`/api/v1/admin/shipments/export${qs ? `?${qs}` : ''}`);
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] ?? 'admin-shipments.csv';
+  const blob = await res.blob();
+  return { blob, filename };
+}
+
+// ── Kota Hub Walk-In Counter Booking APIs ──────────────
+
+export async function createHubCounterBooking(
+  payload: WalkInCounterBookingRequestDto,
+  idempotencyKey: string,
+): Promise<WalkInCounterBookingResponseDto> {
+  return apiFetch<WalkInCounterBookingResponseDto>('/api/v1/hub/counter/book', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchHubCounterBookings(params?: {
+  window?: AdminShipmentWindow;
+  paymentMode?: CounterPaymentMode | '';
+  status?: 'ALL' | 'ACTIVE' | 'CANCELLED';
+  search?: string;
+  page?: number;
+  limit?: number;
+}): Promise<HubCounterBookingsResponseDto> {
+  const query = new URLSearchParams();
+  if (params?.window) query.set('window', params.window);
+  if (params?.paymentMode) query.set('paymentMode', params.paymentMode);
+  if (params?.status && params.status !== 'ALL') query.set('status', params.status);
+  if (params?.search?.trim()) query.set('search', params.search.trim());
+  if (params?.page) query.set('page', String(params.page));
+  if (params?.limit) query.set('limit', String(params.limit));
+  const qs = query.toString();
+  return apiFetch<HubCounterBookingsResponseDto>(
+    `/api/v1/hub/counter/bookings${qs ? `?${qs}` : ''}`,
+  );
+}
+
+export async function cancelHubCounterBooking(
+  shipmentId: string,
+  reason: string,
+): Promise<{ shipment: ShipmentDto; refundedInr: string }> {
+  return apiFetch<{ shipment: ShipmentDto; refundedInr: string }>(
+    `/api/v1/hub/counter/bookings/${shipmentId}/cancel`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    },
+  );
 }

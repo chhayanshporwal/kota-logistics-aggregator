@@ -1,6 +1,7 @@
 'use client';
 
-import { FileSpreadsheet, KeyRound, Search, SlidersHorizontal } from 'lucide-react';
+import Link from 'next/link';
+import { FileSpreadsheet, KeyRound, PackageSearch, Search, SlidersHorizontal } from 'lucide-react';
 import { CARRIER_SEGMENTS, type CarrierSegment } from '@mca/shared';
 import type { AdminCarrierDto } from '@/lib/api';
 import { Badge } from '@/components/ui/Badge';
@@ -210,6 +211,14 @@ export function CarrierTable({
                         <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
                         CSV
                       </Button>
+                      <Link
+                        href={`/admin/shipments?carrierId=${encodeURIComponent(carrier.id)}`}
+                        aria-label={`View shipment records for ${carrier.name}`}
+                        className="inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground"
+                      >
+                        <PackageSearch className="h-3.5 w-3.5" aria-hidden="true" />
+                        Records
+                      </Link>
                     </div>
                   </TableCell>
                 </TableRow>

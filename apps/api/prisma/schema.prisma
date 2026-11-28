@@ -162,6 +162,18 @@ enum BulkRowStatus {
   FAILED
 }
 
+enum BookingChannel {
+  PORTAL
+  BULK_CSV
+  HUB_COUNTER
+}
+
+enum CounterPaymentMode {
+  CASH
+  UPI
+  CARD
+}
+
 // ── Models ─────────────────────────────────────────────
 
 model User {
@@ -179,6 +191,7 @@ model User {
   vendorProfile         VendorProfile?
   wallet                Wallet?
   shipments             Shipment[]
+  staffBookedShipments  Shipment[]          @relation("StaffBookedShipments")
   verifiedVendors       VendorProfile[]     @relation("VerifiedBy")
   hubManifests          HubManifest[]
   configUpdates         CarrierConfig[]     @relation("ConfigUpdatedBy")
@@ -314,13 +327,18 @@ model Shipment {
   externalLabelRef     String?           @map("external_label_ref")
   lastTrackedAt        DateTime?         @map("last_tracked_at")
   codRemittanceId      String?           @map("cod_remittance_id") @db.Uuid
-  carrierCodSettledInr Decimal?          @map("carrier_cod_settled_inr") @db.Decimal(12, 2)
-  carrierCodSettledAt  DateTime?         @map("carrier_cod_settled_at")
-  carrierCodRef        String?           @map("carrier_cod_ref")
-  createdAt            DateTime          @default(now()) @map("created_at")
-  updatedAt            DateTime          @updatedAt @map("updated_at")
+  carrierCodSettledInr Decimal?            @map("carrier_cod_settled_inr") @db.Decimal(12, 2)
+  carrierCodSettledAt  DateTime?           @map("carrier_cod_settled_at")
+  carrierCodRef        String?             @map("carrier_cod_ref")
+  bookingChannel       BookingChannel      @default(PORTAL) @map("booking_channel")
+  bookedByStaffId      String?             @map("booked_by_staff_id") @db.Uuid
+  counterPaymentMode   CounterPaymentMode? @map("counter_payment_mode")
+  counterPaymentRef    String?             @map("counter_payment_ref")
+  createdAt            DateTime            @default(now()) @map("created_at")
+  updatedAt            DateTime            @updatedAt @map("updated_at")
 
   user              User               @relation(fields: [userId], references: [id])
+  bookedByStaff     User?              @relation("StaffBookedShipments", fields: [bookedByStaffId], references: [id])
   carrier           Carrier            @relation(fields: [carrierId], references: [id])
   parentShipment    Shipment?          @relation("ReverseReturn", fields: [parentShipmentId], references: [id])
   reverseShipments  Shipment[]         @relation("ReverseReturn")
@@ -337,6 +355,7 @@ model Shipment {
   @@index([canonicalStatus])
   @@index([lastTrackedAt])
   @@index([codRemittanceId])
+  @@index([bookingChannel, createdAt])
   @@map("shipments")
 }
 

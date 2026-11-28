@@ -7,6 +7,7 @@ import { authRouter } from './routes/auth.routes';
 import { adminAnalyticsRouter } from './routes/adminAnalytics.routes';
 import { adminCarriersRouter } from './routes/adminCarriers.routes';
 import { adminClaimsRouter, claimsRouter } from './routes/claims.routes';
+import { adminShipmentsRouter } from './routes/adminShipments.routes';
 import {
   adminDiscrepanciesRouter,
   discrepanciesRouter,
@@ -53,6 +54,7 @@ app.use('/api/v1/admin/claims', adminClaimsRouter);
 app.use('/api/v1/admin/discrepancies', adminDiscrepanciesRouter);
 app.use('/api/v1/admin/invoices', adminInvoicesRouter);
 app.use('/api/v1/admin/remittances', adminRemittancesRouter);
+app.use('/api/v1/admin/shipments', adminShipmentsRouter);
 app.use('/api/v1/claims', claimsRouter);
 app.use('/api/v1/discrepancies', discrepanciesRouter);
 app.use('/api/v1/hub', hubRouter);

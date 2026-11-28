@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AlertTriangle, Bell, Calculator, Lock, Package, Wallet } from 'lucide-react';
@@ -49,6 +49,8 @@ type PortalTabKey = 'rates' | 'wallet' | 'shipments' | 'discrepancies' | 'ndr';
 
 export default function PortalPage() {
   const router = useRouter();
+  const routerRef = useRef(router);
+  routerRef.current = router;
 
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -196,9 +198,19 @@ export default function PortalPage() {
     const token = getAccessToken();
     const stored = getStoredUser();
     if (token && stored) {
-      setUser(stored);
-      void loadWallet(1);
-      void loadShipments('');
+      if (stored.role === 'HUB_OPERATOR') {
+        routerRef.current.replace('/hub');
+        return;
+      }
+      if (stored.role === 'SUPER_ADMIN') {
+        routerRef.current.replace('/admin/analytics');
+        return;
+      }
+      if (stored.role === 'RETAIL_CUSTOMER' || stored.role === 'VENDOR') {
+        setUser(stored);
+        void loadWallet(1);
+        void loadShipments('');
+      }
     }
     setAuthReady(true);
   }, [loadWallet, loadShipments]);

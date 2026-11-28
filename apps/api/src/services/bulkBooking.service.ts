@@ -357,7 +357,7 @@ export async function processBulkBookingJob(
         { userId: job.user.id, role: job.user.role },
         `bulk:${job.id}:row:${row.rowIndex}`,
         bookingInput,
-        deps,
+        { ...deps, bookingChannel: 'BULK_CSV' },
       );
 
       await prisma.bulkBookingRow.update({

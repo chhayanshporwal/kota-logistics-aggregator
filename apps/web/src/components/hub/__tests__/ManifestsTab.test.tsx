@@ -52,6 +52,10 @@ function makeShipment(id: string, carrierId: string, carrierCode: string, awb: s
     parentShipmentId: null,
     isExternalReturn: false,
     externalLabelRef: null,
+    bookingChannel: 'PORTAL',
+    bookedByStaffName: null,
+    counterPaymentMode: null,
+    counterPaymentRef: null,
     createdAt: '2026-01-15T09:00:00.000Z',
     updatedAt: '2026-01-15T10:00:00.000Z',
   };

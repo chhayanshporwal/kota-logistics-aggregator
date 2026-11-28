@@ -26,3 +26,8 @@ if (typeof window !== 'undefined' && typeof window.localStorage?.removeItem !== 
 afterEach(() => {
   cleanup();
 });
+
+// Prevent jsdom "Not implemented: navigation to another Document" noise on <a download> blob clicks
+if (typeof HTMLAnchorElement !== 'undefined') {
+  HTMLAnchorElement.prototype.click = () => {};
+}

@@ -61,6 +61,10 @@ function makeHubShipment(overrides: Partial<ShipmentDto> = {}): ShipmentDto {
     parentShipmentId: null,
     isExternalReturn: false,
     externalLabelRef: null,
+    bookingChannel: 'PORTAL',
+    bookedByStaffName: null,
+    counterPaymentMode: null,
+    counterPaymentRef: null,
     createdAt: '2026-01-15T09:00:00.000Z',
     updatedAt: '2026-01-15T10:00:00.000Z',
     ...overrides,
@@ -162,6 +166,8 @@ describe('Kota Hub Inward Scan (/hub) & Weight Discrepancy Panel', () => {
     render(<HubPage />);
 
     const idInput = await screen.findByLabelText(/AWB \/ Order Barcode/i);
+    expect(screen.getByText('Hub Operations')).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: /Admin sections/i })).not.toBeInTheDocument();
     const weightInput = screen.getByLabelText(/Actual Scale Weight/i);
     const submitBtn = screen.getByRole('button', { name: /Record Inward Scan/i });
 
@@ -180,6 +186,28 @@ describe('Kota Hub Inward Scan (/hub) & Weight Discrepancy Panel', () => {
     expect(await screen.findByText(/Weight Discrepancy Flagged/i)).toBeInTheDocument();
     expect(screen.getByText('HOLD: ₹85.50')).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders unified AdminHeader with active Hub Console tab for SUPER_ADMIN on /hub', async () => {
+    setAuthSession('adm-tok', 'adm-ref', {
+      id: 'admin-1',
+      role: 'SUPER_ADMIN',
+      name: 'Super Admin',
+      email: 'admin@mca-kota.in',
+      phone: '9000000001',
+      kycStatus: 'APPROVED',
+      isActive: true,
+    });
+
+    render(<HubPage />);
+    expect(await screen.findByLabelText(/AWB \/ Order Barcode/i)).toBeInTheDocument();
+
+    const adminNav = screen.getByRole('navigation', { name: /Admin sections/i });
+    expect(adminNav).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Analytics' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Shipments' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Carriers' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Hub Console' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('allows owner to Accept & Pay or submit Dispute reason in DiscrepanciesPanel', async () => {

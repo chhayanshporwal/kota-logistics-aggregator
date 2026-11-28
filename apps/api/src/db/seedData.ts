@@ -375,6 +375,14 @@ export const DEV_ACCOUNTS: readonly DevAccountSeed[] = [
 
 export const SAMPLE_VENDOR_BANK_ACCOUNT = '12345678901234';
 
+export const WALKIN_COUNTER_ACCOUNT = {
+  email: 'walkin@mca-kota.in',
+  role: 'RETAIL_CUSTOMER' as UserRole,
+  name: 'Kota Hub Walk-In Counter',
+  phone: '9000000099',
+  kycStatus: 'APPROVED' as KycStatus,
+};
+
 /**
  * Idempotently seed all 14 carriers, default presets, dev accounts, wallets, and sample vendor profile.
  * Preserves any carrier whose `isPresetDefault` is already `false`.
@@ -495,6 +503,32 @@ export async function seedDatabase(prisma: PrismaClient, encryptionKey: string):
         pincode: '324005',
       },
       verifiedBy: adminId,
+    },
+    update: {},
+  });
+
+  // 5. Seed dedicated system Retail walk-in counter account (₹0.00 wallet)
+  const walkinHash = await bcrypt.hash(`WALKIN-${encryptionKey.slice(0, 16)}`, 10);
+  const walkinUser = await prisma.user.upsert({
+    where: { email: WALKIN_COUNTER_ACCOUNT.email },
+    create: {
+      role: WALKIN_COUNTER_ACCOUNT.role,
+      name: WALKIN_COUNTER_ACCOUNT.name,
+      email: WALKIN_COUNTER_ACCOUNT.email,
+      phone: WALKIN_COUNTER_ACCOUNT.phone,
+      passwordHash: walkinHash,
+      kycStatus: WALKIN_COUNTER_ACCOUNT.kycStatus,
+      isActive: true,
+    },
+    update: {},
+  });
+  await prisma.wallet.upsert({
+    where: { userId: walkinUser.id },
+    create: {
+      userId: walkinUser.id,
+      balanceInr: '0.00',
+      holdAmountInr: '0.00',
+      creditLimitInr: '0.00',
     },
     update: {},
   });

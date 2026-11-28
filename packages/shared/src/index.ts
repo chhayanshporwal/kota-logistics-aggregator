@@ -81,8 +81,16 @@ export const WALLET_LEDGER_CATEGORIES = [
   'HUB_HANDLING',
   'COD_REMITTANCE',
   'CLAIM_PAYOUT',
+  'COUNTER_COLLECTION',
+  'COUNTER_REFUND',
 ] as const;
 export type WalletLedgerCategory = (typeof WALLET_LEDGER_CATEGORIES)[number];
+
+export const BOOKING_CHANNELS = ['PORTAL', 'BULK_CSV', 'HUB_COUNTER'] as const;
+export type BookingChannel = (typeof BOOKING_CHANNELS)[number];
+
+export const COUNTER_PAYMENT_MODES = ['CASH', 'UPI', 'CARD'] as const;
+export type CounterPaymentMode = (typeof COUNTER_PAYMENT_MODES)[number];
 
 /** Smart routing tags per SRS FR-RATE-06 */
 export const RATE_SMART_TAGS = ['CHEAPEST', 'FASTEST', 'RECOMMENDED'] as const;
@@ -292,6 +300,10 @@ export interface ShipmentDto {
   parentShipmentId: string | null;
   isExternalReturn: boolean;
   externalLabelRef: string | null;
+  bookingChannel: BookingChannel;
+  bookedByStaffName: string | null;
+  counterPaymentMode: CounterPaymentMode | null;
+  counterPaymentRef: string | null;
   createdAt: string;
   updatedAt: string;
   trackingEvents?: TrackingEventDto[];
@@ -730,4 +742,236 @@ export interface AdminAnalyticsOverviewDto {
   kpis: AdminKpiSummaryDto;
   carrierMatrix: CarrierPerformanceRowDto[];
   exceptions: AdminExceptionQueueDto;
+}
+
+export const ADMIN_SHIPMENT_WINDOWS = ['all', 'today', '7d', '30d'] as const;
+export type AdminShipmentWindow = (typeof ADMIN_SHIPMENT_WINDOWS)[number];
+
+export type AdminCodSettlementStatus =
+  | 'NOT_COD'
+  | 'UNREMITTED'
+  | 'SETTLED_BY_CARRIER'
+  | RemittanceStatus;
+
+export interface AdminShipmentListItemDto {
+  id: string;
+  orderNumber: string;
+  awbNumber: string | null;
+  carrierId: string;
+  carrierCode: string;
+  carrierName: string;
+  serviceType: ServiceType;
+  fulfillmentMode: FulfillmentMode;
+  direction: ShipmentDirection;
+  paymentMode: PaymentMode;
+  canonicalStatus: CanonicalStatus;
+  ownerId: string;
+  ownerName: string;
+  ownerEmail: string;
+  ownerRole: UserRole;
+  originCity: string;
+  originPincode: string;
+  destCity: string;
+  destState: string;
+  destPincode: string;
+  declaredWeightKg: string;
+  chargeableWeightKg: string;
+  actualHubWeightKg: string | null;
+  declaredValueInr: string;
+  customerPriceInr: string;
+  carrierCostInr: string;
+  gstInr: string;
+  netMarginInr: string;
+  codAmountInr: string | null;
+  carrierCodSettledInr: string | null;
+  codSettlementStatus: AdminCodSettlementStatus;
+  invoiceNumber: string | null;
+  manifestCode: string | null;
+  remittanceBatchCode: string | null;
+  discrepancyStatus: DiscrepancyStatus | null;
+  claimStatus: ClaimStatus | null;
+  bookingChannel: BookingChannel;
+  bookedByStaffName: string | null;
+  counterPaymentMode: CounterPaymentMode | null;
+  counterPaymentRef: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminShipmentSummaryDto {
+  totalCount: number;
+  deliveredCount: number;
+  inTransitCount: number;
+  rtoCount: number;
+  cancelledCount: number;
+  grossRevenueInr: string;
+  carrierCostInr: string;
+  gstInr: string;
+  netMarginInr: string;
+  codTotalInr: string;
+}
+
+export interface AdminShipmentListResponseDto {
+  shipments: AdminShipmentListItemDto[];
+  summary: AdminShipmentSummaryDto;
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface AdminShipmentDetailDto {
+  id: string;
+  orderNumber: string;
+  awbNumber: string | null;
+  direction: ShipmentDirection;
+  serviceType: ServiceType;
+  fulfillmentMode: FulfillmentMode;
+  paymentMode: PaymentMode;
+  canonicalStatus: CanonicalStatus;
+  routingCode: string | null;
+  passThroughEdd: string | null;
+  ewayBillNo: string | null;
+  labelUrl: string | null;
+  parentShipmentId: string | null;
+  isExternalReturn: boolean;
+  externalLabelRef: string | null;
+  bookingChannel: BookingChannel;
+  bookedByStaffName: string | null;
+  counterPaymentMode: CounterPaymentMode | null;
+  counterPaymentRef: string | null;
+  lastTrackedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  owner: {
+    id: string;
+    name: string;
+    email: string;
+    phone: string;
+    role: UserRole;
+    kycStatus: KycStatus;
+    vendorProfile: {
+      businessName: string;
+      gstin: string | null;
+      pan: string;
+    } | null;
+  };
+  carrier: {
+    id: string;
+    code: string;
+    name: string;
+    segment: CarrierSegment;
+    integrationMode: IntegrationMode;
+  };
+  origin: AddressInfo;
+  destination: AddressInfo;
+  weights: {
+    declaredWeightKg: string;
+    dimensionsCm: DimensionsCm | null;
+    chargeableWeightKg: string;
+    actualHubWeightKg: string | null;
+  };
+  financials: {
+    declaredValueInr: string;
+    carrierCostInr: string;
+    markupInr: string;
+    codFeeInr: string;
+    gstInr: string;
+    customerPriceInr: string;
+    netMarginInr: string;
+    codAmountInr: string | null;
+    carrierCodSettledInr: string | null;
+    carrierCodSettledAt: string | null;
+    carrierCodRef: string | null;
+  };
+  gstInvoice: {
+    id: string;
+    invoiceNumber: string;
+    sacCode: string;
+    sellerGstin: string;
+    buyerGstin: string | null;
+    placeOfSupplyCode: string;
+    isIntraState: boolean;
+    taxableAmountInr: string;
+    cgstInr: string;
+    sgstInr: string;
+    igstInr: string;
+    totalAmountInr: string;
+    issuedAt: string;
+  } | null;
+  weightDiscrepancy: WeightDiscrepancyDto | null;
+  manifest: {
+    id: string;
+    manifestCode: string;
+    pickupToken: string | null;
+    handedOverAt: string | null;
+    createdAt: string;
+  } | null;
+  ndrCases: Array<{
+    id: string;
+    reasonCode: string;
+    attemptCount: number;
+    actionTaken: NdrAction;
+    updatedPhone: string | null;
+    updatedInstructions: string | null;
+    resolvedAt: string | null;
+    createdAt: string;
+  }>;
+  claim: ShipmentClaimDto | null;
+  codRemittance: {
+    id: string;
+    batchCode: string;
+    status: RemittanceStatus;
+    payoutMethod: PayoutMethod;
+    utrNumber: string | null;
+    paidAt: string | null;
+    createdAt: string;
+  } | null;
+  trackingEvents: TrackingEventDto[];
+}
+
+export interface WalkInCounterBookingRequestDto {
+  carrierId: string;
+  serviceType: ServiceType;
+  shipmentType: ShipmentType;
+  actualWeightKg: number;
+  lengthCm?: number;
+  widthCm?: number;
+  heightCm?: number;
+  declaredValueInr: number;
+  ewayBillNumber?: string;
+  sender: AddressInfo;
+  receiver: AddressInfo;
+  counterPaymentMode: CounterPaymentMode;
+  counterPaymentRef?: string;
+}
+
+export interface WalkInCounterBookingResponseDto {
+  shipment: ShipmentDto;
+  invoice: GstInvoiceDto | null;
+  idempotentReplay: boolean;
+}
+
+export interface HubCounterShiftSummaryDto {
+  window: AdminShipmentWindow;
+  totalCount: number;
+  cancelledCount: number;
+  totalCollectedInr: string;
+  refundedTotalInr: string;
+  cashTotalInr: string;
+  upiTotalInr: string;
+  cardTotalInr: string;
+}
+
+export interface HubCounterBookingsResponseDto {
+  bookings: ShipmentDto[];
+  summary: HubCounterShiftSummaryDto;
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
 }

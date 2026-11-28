@@ -758,12 +758,14 @@ export async function quoteCarrierServiceForShipment(params: {
   paymentMode: PaymentMode;
   declaredValueInr: number;
   codAmountInr: number;
+  shipmentType?: ValidatedRateCompareInput['shipmentType'];
   userRole: UserRole;
   registry?: CarrierRegistry;
   timeoutMs?: number;
 }): Promise<{ quote: CarrierQuote; pricing: DynamicPriceBreakdown }> {
   const zone = resolveZone(params.originPincode, params.destinationPincode);
-  const shipmentType = params.carrier.segment === 'B2B' ? 'B2B_FREIGHT' : 'PARCEL';
+  const shipmentType =
+    params.shipmentType ?? (params.carrier.segment === 'B2B' ? 'B2B_FREIGHT' : 'PARCEL');
 
   const res = await fetchCarrierQuotes(
     params.carrier,

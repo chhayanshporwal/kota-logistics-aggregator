@@ -18,6 +18,8 @@ import {
   ClaimReason,
   BulkJobStatus,
   BulkRowStatus,
+  BookingChannel,
+  CounterPaymentMode,
 } from '@prisma/client';
 
 describe('Prisma Schema Validation', () => {
@@ -130,6 +132,8 @@ describe('Prisma Schema Validation', () => {
       'FAILED',
     ]);
     expect(Object.values(BulkRowStatus)).toEqual(['PENDING', 'BOOKED', 'FAILED']);
+    expect(Object.values(BookingChannel)).toEqual(['PORTAL', 'BULK_CSV', 'HUB_COUNTER']);
+    expect(Object.values(CounterPaymentMode)).toEqual(['CASH', 'UPI', 'CARD']);
   });
 
   // ── Model existence ──────────────────────────────────

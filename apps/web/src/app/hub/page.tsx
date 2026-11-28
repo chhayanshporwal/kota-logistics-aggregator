@@ -3,15 +3,17 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ClipboardList, Lock, RotateCcw, ScanBarcode } from 'lucide-react';
+import { ClipboardList, Lock, RotateCcw, ScanBarcode, Store } from 'lucide-react';
 import { clearAuthSession, getAccessToken, getStoredUser, type AuthUser } from '@/lib/api';
+import { AdminHeader } from '@/components/admin/carriers/AdminHeader';
 import { HubHeader } from '@/components/hub/HubHeader';
 import { InwardScanTab } from '@/components/hub/InwardScanTab';
 import { ManifestsTab } from '@/components/hub/ManifestsTab';
 import { RtoInwardTab } from '@/components/hub/RtoInwardTab';
+import { WalkInCounterTab } from '@/components/hub/WalkInCounterTab';
 import { Skeleton } from '@/components/ui/Skeleton';
 
-type HubTabKey = 'inward' | 'manifests' | 'rto';
+type HubTabKey = 'inward' | 'counter' | 'manifests' | 'rto';
 
 export default function HubPage() {
   const router = useRouter();
@@ -73,13 +75,18 @@ export default function HubPage() {
 
   const tabs: Array<{ key: HubTabKey; label: string; icon: typeof ScanBarcode }> = [
     { key: 'inward', label: 'Inward Scan', icon: ScanBarcode },
+    { key: 'counter', label: 'Walk-In Counter', icon: Store },
     { key: 'manifests', label: 'Manifests', icon: ClipboardList },
     { key: 'rto', label: 'RTO & Returns', icon: RotateCcw },
   ];
 
   return (
     <div className="min-h-screen bg-background">
-      <HubHeader user={user} onSignOut={handleSignOut} />
+      {user?.role === 'SUPER_ADMIN' ? (
+        <AdminHeader user={user} activeNav="hub" onSignOut={handleSignOut} />
+      ) : (
+        <HubHeader user={user} onSignOut={handleSignOut} />
+      )}
 
       <main className="mx-auto max-w-screen-2xl space-y-5 px-4 py-5 lg:px-6">
         <div
@@ -114,6 +121,12 @@ export default function HubPage() {
         {activeTab === 'inward' && (
           <div role="tabpanel" aria-labelledby="hub-tab-inward">
             <InwardScanTab />
+          </div>
+        )}
+
+        {activeTab === 'counter' && (
+          <div role="tabpanel" aria-labelledby="hub-tab-counter">
+            <WalkInCounterTab />
           </div>
         )}
 

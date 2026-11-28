@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { PublicTrackingDto, ShipmentDto } from '@mca/shared';
+import { clearAuthSession, setAuthSession } from '@/lib/api';
 import TrackIndexPage from '@/app/track/page';
 import TrackDetailPage from '@/app/track/[identifier]/page';
 import { ShipmentsTab } from '@/components/portal/ShipmentsTab';
@@ -61,6 +62,57 @@ describe('Public White-Label Tracking (/track & /track/[identifier])', () => {
     vi.restoreAllMocks();
     mockPush.mockReset();
     mockIdentifier = 'DTDC-1234567890';
+    clearAuthSession();
+  });
+
+  it('renders role-aware header links on /track for Guest, HUB_OPERATOR, SUPER_ADMIN, and VENDOR', () => {
+    const { unmount: u1 } = render(<TrackIndexPage />);
+    expect(screen.getByRole('link', { name: 'Sign In' })).toHaveAttribute('href', '/login');
+    expect(screen.queryByRole('link', { name: /Portal/i })).not.toBeInTheDocument();
+    u1();
+
+    setAuthSession('hub-tok', 'hub-ref', {
+      id: 'staff-1',
+      role: 'HUB_OPERATOR',
+      name: 'Staff',
+      email: 'staff@mca-kota.in',
+      phone: '9000000002',
+      kycStatus: 'APPROVED',
+      isActive: true,
+    });
+    const { unmount: u2 } = render(<TrackIndexPage />);
+    expect(screen.getByRole('link', { name: 'Hub Console' })).toHaveAttribute('href', '/hub');
+    expect(screen.queryByRole('link', { name: /Portal/i })).not.toBeInTheDocument();
+    u2();
+
+    setAuthSession('adm-tok', 'adm-ref', {
+      id: 'adm-1',
+      role: 'SUPER_ADMIN',
+      name: 'Admin',
+      email: 'admin@mca-kota.in',
+      phone: '9000000001',
+      kycStatus: 'APPROVED',
+      isActive: true,
+    });
+    const { unmount: u3 } = render(<TrackIndexPage />);
+    expect(screen.getByRole('link', { name: 'Admin Dashboard' })).toHaveAttribute(
+      'href',
+      '/admin/analytics',
+    );
+    expect(screen.queryByRole('link', { name: /Portal/i })).not.toBeInTheDocument();
+    u3();
+
+    setAuthSession('ven-tok', 'ven-ref', {
+      id: 'ven-1',
+      role: 'VENDOR',
+      name: 'Vendor',
+      email: 'vendor@mca-kota.in',
+      phone: '9000000004',
+      kycStatus: 'APPROVED',
+      isActive: true,
+    });
+    render(<TrackIndexPage />);
+    expect(screen.getByRole('link', { name: 'Shipping Portal' })).toHaveAttribute('href', '/portal');
   });
 
   it('validates search input on /track and navigates to /track/[identifier]', async () => {
@@ -185,6 +237,10 @@ describe('Public White-Label Tracking (/track & /track/[identifier])', () => {
       parentShipmentId: null,
       isExternalReturn: false,
       externalLabelRef: null,
+      bookingChannel: 'PORTAL',
+      bookedByStaffName: null,
+      counterPaymentMode: null,
+      counterPaymentRef: null,
       createdAt: '2026-01-10T09:00:00.000Z',
       updatedAt: '2026-01-10T09:00:00.000Z',
     };

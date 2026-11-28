@@ -241,7 +241,7 @@ router.get(
 
 router.get(
   '/:id/invoice',
-  requireRole('RETAIL_CUSTOMER', 'VENDOR', 'SUPER_ADMIN'),
+  requireRole('RETAIL_CUSTOMER', 'VENDOR', 'SUPER_ADMIN', 'HUB_OPERATOR'),
   wrap(async (req, res) => {
     const idCheck = uuidSchema.safeParse(req.params.id);
     if (!idCheck.success) {

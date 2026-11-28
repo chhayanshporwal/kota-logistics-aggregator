@@ -39,7 +39,7 @@ export const vendorKycUpdateSchema = z.object({
 const IST_OFFSET_MS = 330 * 60 * 1000;
 const STUCK_THRESHOLD_MS = 48 * 60 * 60 * 1000;
 
-const ACTIVE_IN_TRANSIT_STATUSES = new Set<CanonicalStatus>([
+export const ACTIVE_IN_TRANSIT_STATUSES = new Set<CanonicalStatus>([
   'PICKUP_SCHEDULED',
   'RECEIVED_AT_HUB',
   'HANDED_OVER_TO_CARRIER',
@@ -47,7 +47,7 @@ const ACTIVE_IN_TRANSIT_STATUSES = new Set<CanonicalStatus>([
   'OUT_FOR_DELIVERY',
 ]);
 
-const RTO_STATUSES = new Set<CanonicalStatus>([
+export const RTO_STATUSES = new Set<CanonicalStatus>([
   'RTO_INITIATED',
   'RTO_IN_TRANSIT',
   'RTO_RECEIVED_AT_HUB',

@@ -1,11 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { AlertCircle, ArrowLeft, PackageCheck, PackageSearch } from 'lucide-react';
+import { AlertCircle, PackageSearch } from 'lucide-react';
 import type { PublicTrackingDto } from '@mca/shared';
 import { ApiError, fetchPublicTracking } from '@/lib/api';
+import { TrackHeader } from '@/components/track/TrackHeader';
 import { TrackSearchForm } from '@/components/track/TrackSearchForm';
 import { TrackingTimeline } from '@/components/track/TrackingTimeline';
 import { Button } from '@/components/ui/Button';
@@ -59,23 +59,7 @@ export default function TrackDetailPage() {
 
   return (
     <div className="min-h-screen bg-background">
-      <header className="border-b border-border bg-surface">
-        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <Link href="/" className="flex items-center gap-2 text-primary hover:opacity-90">
-            <PackageCheck className="h-5 w-5 shrink-0" aria-hidden="true" />
-            <span className="text-sm font-bold tracking-tight">MCA Kota Hub</span>
-          </Link>
-          <div className="flex items-center gap-3 text-xs font-medium">
-            <Link href="/track" className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground">
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              New Search
-            </Link>
-            <Link href="/portal" className="text-muted-foreground hover:text-foreground">
-              Portal
-            </Link>
-          </div>
-        </div>
-      </header>
+      <TrackHeader showNewSearch />
 
       <main className="mx-auto max-w-4xl space-y-5 px-4 py-6">
         <div className="rounded-lg border border-border bg-surface p-4">

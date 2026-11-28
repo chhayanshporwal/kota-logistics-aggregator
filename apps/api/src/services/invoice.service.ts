@@ -611,13 +611,17 @@ export async function getShipmentInvoicePdfForActor(
 ): Promise<{ invoice: GstInvoiceDto; filename: string; pdfBuffer: Buffer }> {
   const shipment = await prisma.shipment.findUnique({
     where: { id: shipmentId },
-    select: { id: true, userId: true },
+    select: { id: true, userId: true, bookingChannel: true },
   });
   if (!shipment) {
     throw new InvoiceError(404, 'SHIPMENT_NOT_FOUND', 'Shipment not found');
   }
 
-  if (actor.role !== 'SUPER_ADMIN' && shipment.userId !== actor.userId) {
+  const canAccess =
+    actor.role === 'SUPER_ADMIN' ||
+    (actor.role === 'HUB_OPERATOR' && shipment.bookingChannel === 'HUB_COUNTER') ||
+    shipment.userId === actor.userId;
+  if (!canAccess) {
     throw new InvoiceError(403, 'FORBIDDEN', 'You do not have permission to access this invoice');
   }
 

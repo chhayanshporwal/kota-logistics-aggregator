@@ -1,22 +1,48 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { LogOut, PackageCheck, ShieldCheck } from 'lucide-react';
 import type { AuthUser } from '@/lib/api';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 
+export type AdminNavKey =
+  | 'analytics'
+  | 'shipments'
+  | 'carriers'
+  | 'remittances'
+  | 'claims'
+  | 'discrepancies'
+  | 'hub';
+
 interface AdminHeaderProps {
   user: AuthUser | null;
   onSignOut: () => void;
-  activeNav?: 'analytics' | 'carriers' | 'discrepancies' | 'remittances' | 'claims';
+  activeNav?: AdminNavKey;
 }
 
+const NAV_ITEMS: Array<{ key: AdminNavKey; href: string; label: string }> = [
+  { key: 'analytics', href: '/admin/analytics', label: 'Analytics' },
+  { key: 'shipments', href: '/admin/shipments', label: 'Shipments' },
+  { key: 'carriers', href: '/admin/carriers', label: 'Carriers' },
+  { key: 'remittances', href: '/admin/remittances', label: 'Remittances' },
+  { key: 'claims', href: '/admin/claims', label: 'Claims' },
+  { key: 'discrepancies', href: '/admin/discrepancies', label: 'Disputes' },
+  { key: 'hub', href: '/hub', label: 'Hub Console' },
+];
+
 export function AdminHeader({ user, onSignOut, activeNav = 'carriers' }: AdminHeaderProps) {
+  const [pathname, setPathname] = useState('');
+
+  useEffect(() => {
+    setPathname(window.location.pathname);
+  }, []);
+
   return (
     <header className="border-b border-border bg-surface">
       <div className="mx-auto flex max-w-screen-2xl flex-wrap items-center justify-between gap-3 px-4 py-3 lg:px-6">
-        <div className="flex flex-wrap items-center gap-4">
+        <div className="flex flex-wrap items-center gap-3 lg:gap-4">
           <div className="flex items-center gap-3">
             <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
               <PackageCheck className="h-4 w-4" aria-hidden="true" />
@@ -33,62 +59,26 @@ export function AdminHeader({ user, onSignOut, activeNav = 'carriers' }: AdminHe
           </div>
 
           <nav aria-label="Admin sections" className="flex flex-wrap items-center gap-1 text-xs font-medium">
-            <Link
-              href="/admin/analytics"
-              className={`rounded-md px-2 py-1.5 transition-colors ${
-                activeNav === 'analytics'
-                  ? 'bg-primary/10 text-primary'
-                  : 'text-muted-foreground hover:bg-surface-muted hover:text-foreground'
-              }`}
-            >
-              Analytics
-            </Link>
-            <Link
-              href="/admin/carriers"
-              className={`rounded-md px-2 py-1.5 transition-colors ${
-                activeNav === 'carriers'
-                  ? 'bg-primary/10 text-primary'
-                  : 'text-muted-foreground hover:bg-surface-muted hover:text-foreground'
-              }`}
-            >
-              Carriers
-            </Link>
-            <Link
-              href="/admin/remittances"
-              className={`rounded-md px-2 py-1.5 transition-colors ${
-                activeNav === 'remittances'
-                  ? 'bg-primary/10 text-primary'
-                  : 'text-muted-foreground hover:bg-surface-muted hover:text-foreground'
-              }`}
-            >
-              Remittances
-            </Link>
-            <Link
-              href="/admin/claims"
-              className={`rounded-md px-2 py-1.5 transition-colors ${
-                activeNav === 'claims'
-                  ? 'bg-primary/10 text-primary'
-                  : 'text-muted-foreground hover:bg-surface-muted hover:text-foreground'
-              }`}
-            >
-              Claims
-            </Link>
-            <Link
-              href="/admin/discrepancies"
-              className={`rounded-md px-2 py-1.5 transition-colors ${
-                activeNav === 'discrepancies'
-                  ? 'bg-primary/10 text-primary'
-                  : 'text-muted-foreground hover:bg-surface-muted hover:text-foreground'
-              }`}
-            >
-              Disputes
-            </Link>
-            <Link
-              href="/hub"
-              className="rounded-md px-2 py-1.5 text-muted-foreground transition-colors hover:bg-surface-muted hover:text-foreground"
-            >
-              Hub Console
-            </Link>
+            {NAV_ITEMS.map((item) => {
+              const isActive =
+                activeNav === item.key ||
+                (item.key === 'hub' && pathname.startsWith('/hub')) ||
+                (item.key !== 'hub' && pathname.startsWith(item.href));
+              return (
+                <Link
+                  key={item.key}
+                  href={item.href}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`rounded-md px-2 py-1.5 whitespace-nowrap transition-colors ${
+                    isActive
+                      ? 'bg-primary/10 text-primary'
+                      : 'text-muted-foreground hover:bg-surface-muted hover:text-foreground'
+                  }`}
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
           </nav>
         </div>
 

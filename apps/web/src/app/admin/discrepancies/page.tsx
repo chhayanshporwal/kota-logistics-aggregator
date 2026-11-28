@@ -142,7 +142,7 @@ export default function AdminDiscrepanciesPage() {
               wallet.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Select
               aria-label="Filter discrepancies by status"
               value={statusFilter}

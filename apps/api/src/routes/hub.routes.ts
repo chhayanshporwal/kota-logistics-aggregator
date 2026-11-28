@@ -4,6 +4,14 @@ import { prisma } from '../db/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
 import { HubError, inwardScanSchema, scanParcelInward } from '../services/hub.service';
 import {
+  cancelCounterBookingSchema,
+  cancelHubCounterBooking,
+  createHubCounterBooking,
+  hubCounterBookingsQuerySchema,
+  hubCounterBookingSchema,
+  listHubCounterBookings,
+} from '../services/hubCounter.service';
+import {
   createHubManifest,
   createManifestSchema,
   getHubManifestPdf,
@@ -38,6 +46,86 @@ function handleHubError(res: Response, err: unknown): boolean {
 }
 
 router.use(authenticate, requireRole('HUB_OPERATOR', 'SUPER_ADMIN'));
+
+router.post(
+  '/counter/book',
+  wrap(async (req, res) => {
+    const idempotencyKey = req.header('Idempotency-Key')?.trim();
+    if (!idempotencyKey) {
+      res.status(400).json({ error: 'Idempotency-Key header is required' });
+      return;
+    }
+
+    const parsed = hubCounterBookingSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+      return;
+    }
+
+    try {
+      const result = await createHubCounterBooking(
+        {
+          userId: req.user!.userId,
+          role: req.user!.role,
+          ipAddress: req.ip,
+        },
+        idempotencyKey,
+        parsed.data,
+      );
+      res.status(result.idempotentReplay ? 200 : 201).json(result);
+    } catch (err) {
+      if (handleHubError(res, err)) return;
+      throw err;
+    }
+  }),
+);
+
+router.get(
+  '/counter/bookings',
+  wrap(async (req, res) => {
+    const parsed = hubCounterBookingsQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+      return;
+    }
+
+    const list = await listHubCounterBookings(parsed.data);
+    res.json(list);
+  }),
+);
+
+router.post(
+  '/counter/bookings/:id/cancel',
+  wrap(async (req, res) => {
+    const idCheck = uuidSchema.safeParse(req.params.id);
+    if (!idCheck.success) {
+      res.status(400).json({ error: 'Invalid shipment ID' });
+      return;
+    }
+
+    const parsed = cancelCounterBookingSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+      return;
+    }
+
+    try {
+      const result = await cancelHubCounterBooking(
+        {
+          userId: req.user!.userId,
+          role: req.user!.role,
+          ipAddress: req.ip,
+        },
+        idCheck.data,
+        parsed.data,
+      );
+      res.json(result);
+    } catch (err) {
+      if (handleHubError(res, err)) return;
+      throw err;
+    }
+  }),
+);
 
 router.post(
   '/scan/inward',

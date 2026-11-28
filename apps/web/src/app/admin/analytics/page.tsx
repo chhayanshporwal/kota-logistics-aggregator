@@ -398,6 +398,14 @@ export default function AdminAnalyticsPage() {
                             Margin ₹{c.netMarginInr}
                           </span>
                         </div>
+                        <div className="pt-1">
+                          <Link
+                            href={`/admin/shipments?carrierId=${encodeURIComponent(c.carrierId)}&window=${windowKey}`}
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-primary underline hover:opacity-80"
+                          >
+                            View Records →
+                          </Link>
+                        </div>
                       </li>
                     ))}
                   </ul>
@@ -414,13 +422,19 @@ export default function AdminAnalyticsPage() {
                           <TableHead className="text-right">Avg Del / SLA (h)</TableHead>
                           <TableHead className="text-right">Revenue</TableHead>
                           <TableHead className="text-right">Net Margin</TableHead>
+                          <TableHead className="text-right">Records</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
                         {overview.carrierMatrix.map((c) => (
                           <TableRow key={c.carrierId}>
                             <TableCell className="text-xs">
-                              <p className="font-semibold text-foreground">{c.carrierName}</p>
+                              <Link
+                                href={`/admin/shipments?carrierId=${encodeURIComponent(c.carrierId)}&window=${windowKey}`}
+                                className="font-semibold text-foreground hover:text-primary hover:underline"
+                              >
+                                {c.carrierName}
+                              </Link>
                               <p className="font-mono text-[11px] text-muted-foreground">
                                 {c.carrierCode} • {c.segment}
                               </p>
@@ -446,6 +460,14 @@ export default function AdminAnalyticsPage() {
                             </TableCell>
                             <TableCell className="text-right font-mono text-xs font-semibold">
                               ₹{c.netMarginInr}
+                            </TableCell>
+                            <TableCell className="text-right text-xs">
+                              <Link
+                                href={`/admin/shipments?carrierId=${encodeURIComponent(c.carrierId)}&window=${windowKey}`}
+                                className="font-medium text-primary underline hover:opacity-80 whitespace-nowrap"
+                              >
+                                View Records →
+                              </Link>
                             </TableCell>
                           </TableRow>
                         ))}

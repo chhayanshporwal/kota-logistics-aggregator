@@ -1,29 +1,11 @@
-import Link from 'next/link';
-import { PackageCheck, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
+import { TrackHeader } from '@/components/track/TrackHeader';
 import { TrackSearchForm } from '@/components/track/TrackSearchForm';
 
 export default function TrackIndexPage() {
   return (
     <div className="min-h-screen bg-background">
-      <header className="border-b border-border bg-surface">
-        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <Link href="/" className="flex items-center gap-2 text-primary hover:opacity-90">
-            <PackageCheck className="h-5 w-5 shrink-0" aria-hidden="true" />
-            <span className="text-sm font-bold tracking-tight">MCA Kota Hub</span>
-          </Link>
-          <div className="flex items-center gap-3 text-xs font-medium">
-            <Link href="/portal" className="text-muted-foreground hover:text-foreground">
-              Rate Calculator
-            </Link>
-            <Link
-              href="/login"
-              className="rounded-md border border-border px-2.5 py-1 text-foreground hover:bg-surface-muted"
-            >
-              Sign In
-            </Link>
-          </div>
-        </div>
-      </header>
+      <TrackHeader />
 
       <main className="mx-auto flex max-w-2xl flex-col items-center px-4 py-12 sm:py-16">
         <div className="w-full rounded-lg border border-border bg-surface p-6 shadow-sm sm:p-8">

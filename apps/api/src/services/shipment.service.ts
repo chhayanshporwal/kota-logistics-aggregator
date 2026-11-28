@@ -1,5 +1,13 @@
 import { randomBytes } from 'crypto';
-import { Prisma, type CanonicalStatus, type Carrier, type Shipment, type TrackingEvent, type UserRole } from '@prisma/client';
+import {
+  Prisma,
+  type BookingChannel,
+  type CanonicalStatus,
+  type Carrier,
+  type Shipment,
+  type TrackingEvent,
+  type UserRole,
+} from '@prisma/client';
 import {
   CANONICAL_STATUSES,
   FULFILLMENT_MODES,
@@ -47,14 +55,14 @@ export class ShipmentError extends Error {
   }
 }
 
-const PINCODE_REGEX = /^\d{6}$/;
-const PHONE_REGEX = /^[6-9]\d{9}$/;
-const EWAY_BILL_REGEX = /^\d{12}$/;
+export const PINCODE_REGEX = /^\d{6}$/;
+export const PHONE_REGEX = /^[6-9]\d{9}$/;
+export const EWAY_BILL_REGEX = /^\d{12}$/;
 
 const emptyToUndefined = (val: unknown) =>
   typeof val === 'string' && val.trim() === '' ? undefined : val;
 
-const addressSchema = z.object({
+export const addressSchema = z.object({
   name: z.string().trim().min(2, 'Contact name is required').max(100),
   phone: z.string().trim().regex(PHONE_REGEX, 'Phone must be a valid 10-digit Indian mobile number'),
   line1: z.string().trim().min(3, 'Address line 1 is required').max(200),
@@ -119,6 +127,7 @@ export const listShipmentsQuerySchema = z.object({
 
 type ShipmentWithCarrier = Shipment & {
   carrier: Pick<Carrier, 'code' | 'name'>;
+  bookedByStaff?: { name: string } | null;
   trackingEvents?: TrackingEvent[];
 };
 
@@ -167,6 +176,10 @@ export function serializeShipment(s: ShipmentWithCarrier): ShipmentDto {
     parentShipmentId: s.parentShipmentId ?? null,
     isExternalReturn: s.isExternalReturn,
     externalLabelRef: s.externalLabelRef ?? null,
+    bookingChannel: s.bookingChannel,
+    bookedByStaffName: s.bookedByStaff?.name ?? null,
+    counterPaymentMode: s.counterPaymentMode ?? null,
+    counterPaymentRef: s.counterPaymentRef ?? null,
     createdAt: s.createdAt.toISOString(),
     updatedAt: s.updatedAt.toISOString(),
     trackingEvents: s.trackingEvents?.map(serializeTrackingEvent),
@@ -182,6 +195,7 @@ export function generateOrderNumber(): string {
 export interface ShipmentServiceDeps {
   registry?: CarrierRegistry;
   storage?: IStorageAdapter;
+  bookingChannel?: BookingChannel;
 }
 
 /**
@@ -369,6 +383,7 @@ export async function createShipmentBooking(
         passThroughEdd: quote.passThroughEdd,
         canonicalStatus: 'BOOKED',
         idempotencyKey,
+        bookingChannel: deps.bookingChannel ?? 'PORTAL',
       },
       include: { carrier: { select: { code: true, name: true } } },
     });
@@ -688,15 +703,25 @@ export async function getShipmentLabelPdfForActor(
 ): Promise<{ filename: string; pdfBuffer: Buffer }> {
   const shipment = await prisma.shipment.findUnique({
     where: { id: shipmentId },
-    select: { id: true, userId: true, awbNumber: true, orderNumber: true, labelUrl: true },
+    select: {
+      id: true,
+      userId: true,
+      awbNumber: true,
+      orderNumber: true,
+      labelUrl: true,
+      bookingChannel: true,
+    },
   });
 
   if (!shipment) {
     throw new ShipmentError(404, 'SHIPMENT_NOT_FOUND', 'Shipment not found');
   }
 
-  const isStaff = actor.role === 'SUPER_ADMIN' || actor.role === 'HUB_OPERATOR';
-  if (!isStaff && shipment.userId !== actor.userId) {
+  const canAccess =
+    actor.role === 'SUPER_ADMIN' ||
+    (actor.role === 'HUB_OPERATOR' && shipment.bookingChannel === 'HUB_COUNTER') ||
+    shipment.userId === actor.userId;
+  if (!canAccess) {
     throw new ShipmentError(403, 'FORBIDDEN', 'You do not have permission to access this label');
   }
 
