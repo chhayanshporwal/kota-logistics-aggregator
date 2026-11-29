@@ -4,8 +4,9 @@ import type {
   AddressInfo,
   HubManifestDto,
   HubManifestListResponseDto,
-  PendingHandoverGroupDto,
-  ShipmentDto,
+  HubPendingHandoverCarrierSummaryDto,
+  HubPendingHandoverResponseDto,
+  PendingHandoverShipmentDto,
 } from '@mca/shared';
 import bwipjs from 'bwip-js';
 import PDFDocument from 'pdfkit';
@@ -19,16 +20,41 @@ import { serializeShipment } from './shipment.service';
 import { invalidateTrackingCache } from './tracking.service';
 import { fromPaise, toPaise } from './wallet.service';
 
+const emptyToUndefined = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? undefined : val;
+
+const isoDatetimeOptional = z.preprocess(
+  emptyToUndefined,
+  z
+    .string()
+    .trim()
+    .refine((v) => !Number.isNaN(new Date(v).getTime()), 'Invalid ISO datetime')
+    .optional(),
+);
+
+export const pendingHandoverQuerySchema = z.object({
+  carrierId: z.preprocess(emptyToUndefined, z.string().uuid('Invalid carrierId').optional()),
+  from: isoDatetimeOptional,
+  to: isoDatetimeOptional,
+  paymentMode: z.preprocess(emptyToUndefined, z.enum(['PREPAID', 'COD']).optional()),
+  search: z.preprocess(emptyToUndefined, z.string().trim().max(120).optional()),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+
 export const createManifestSchema = z.object({
   carrierId: z.string().uuid('Valid carrierId is required'),
   shipmentIds: z
     .array(z.string().uuid('Each shipmentId must be a valid UUID'))
     .min(1, 'Select at least one shipment to manifest')
-    .max(200),
+    .max(500),
 });
 
 export const listManifestsQuerySchema = z.object({
-  carrierId: z.string().uuid('Invalid carrierId').optional(),
+  carrierId: z.preprocess(emptyToUndefined, z.string().uuid('Invalid carrierId').optional()),
+  from: isoDatetimeOptional,
+  to: isoDatetimeOptional,
+  search: z.preprocess(emptyToUndefined, z.string().trim().max(120).optional()),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
@@ -59,12 +85,94 @@ function generateManifestCode(): string {
   return `MAN-${datePart}-${randPart}`;
 }
 
-export async function listPendingHandoverParcels(): Promise<PendingHandoverGroupDto[]> {
+export async function listPendingHandoverParcels(query: {
+  carrierId?: string;
+  from?: string;
+  to?: string;
+  paymentMode?: 'PREPAID' | 'COD';
+  search?: string;
+  page?: number;
+  limit?: number;
+} = {}): Promise<HubPendingHandoverResponseDto> {
+  const page = Math.max(1, query.page ?? 1);
+  const limit = Math.min(200, Math.max(1, query.limit ?? 50));
+
+  const baseWhere: Prisma.ShipmentWhereInput = {
+    canonicalStatus: 'RECEIVED_AT_HUB',
+    ...(query.paymentMode ? { paymentMode: query.paymentMode } : {}),
+  };
+
   const shipments = await prisma.shipment.findMany({
-    where: { canonicalStatus: 'RECEIVED_AT_HUB' },
-    include: { carrier: { select: { id: true, code: true, name: true } } },
-    orderBy: [{ carrier: { name: 'asc' } }, { createdAt: 'asc' }],
+    where: baseWhere,
+    include: {
+      carrier: { select: { id: true, code: true, name: true } },
+      trackingEvents: {
+        where: { canonicalStatus: 'RECEIVED_AT_HUB' },
+        orderBy: [{ eventTimestamp: 'desc' }],
+        take: 1,
+        select: { eventTimestamp: true },
+      },
+    },
+    orderBy: [{ carrier: { name: 'asc' } }, { createdAt: 'asc' }, { id: 'asc' }],
   });
+
+  const fromDate = query.from ? new Date(query.from) : null;
+  const toDate = query.to ? new Date(query.to) : null;
+  const term = query.search?.trim().toLowerCase() ?? '';
+
+  const filtered = shipments.filter((s) => {
+    const inwardAt = s.trackingEvents[0]?.eventTimestamp ?? s.createdAt;
+    if (fromDate && inwardAt < fromDate) return false;
+    if (toDate && inwardAt > toDate) return false;
+    if (term) {
+      const dest = (s.destJson ?? {}) as Partial<AddressInfo>;
+      const hay = [
+        s.orderNumber,
+        s.awbNumber ?? '',
+        s.hubBinLocation ?? '',
+        dest.pincode ?? '',
+        dest.name ?? '',
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(term)) return false;
+    }
+    return true;
+  });
+
+  const summaryMap = new Map<
+    string,
+    { carrierId: string; carrierCode: string; carrierName: string; count: number; totalMg: number }
+  >();
+
+  for (const s of filtered) {
+    const weightMg = Math.round(Number(s.actualHubWeightKg ?? s.chargeableWeightKg) * 1000);
+    const sumBucket = summaryMap.get(s.carrierId);
+    if (sumBucket) {
+      sumBucket.count += 1;
+      sumBucket.totalMg += weightMg;
+    } else {
+      summaryMap.set(s.carrierId, {
+        carrierId: s.carrierId,
+        carrierCode: s.carrier.code,
+        carrierName: s.carrier.name,
+        count: 1,
+        totalMg: weightMg,
+      });
+    }
+  }
+
+  const carrierFiltered = query.carrierId
+    ? filtered.filter((s) => s.carrierId === query.carrierId)
+    : filtered;
+
+  const total = carrierFiltered.length;
+  const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
+  const skip = (page - 1) * limit;
+  const pageSlice = carrierFiltered.slice(skip, skip + limit);
+  const matchingShipmentIds = query.carrierId
+    ? carrierFiltered.slice(0, 500).map((s) => s.id)
+    : [];
 
   const groups = new Map<
     string,
@@ -72,47 +180,106 @@ export async function listPendingHandoverParcels(): Promise<PendingHandoverGroup
       carrierId: string;
       carrierCode: string;
       carrierName: string;
-      totalMg: number;
-      shipments: ShipmentDto[];
+      shipments: PendingHandoverShipmentDto[];
     }
   >();
 
-  for (const s of shipments) {
-    const existing = groups.get(s.carrierId);
-    const weightMg = Math.round(Number(s.actualHubWeightKg ?? s.chargeableWeightKg) * 1000);
-    const dto = serializeShipment(s);
+  for (const s of pageSlice) {
+    const { trackingEvents: inwardEvents, ...shipmentWithoutEvents } = s;
+    const inwardAt = inwardEvents[0]?.eventTimestamp ?? s.createdAt;
+    const dto: PendingHandoverShipmentDto = {
+      ...serializeShipment(shipmentWithoutEvents),
+      inwardScannedAt: inwardAt.toISOString(),
+    };
 
+    const existing = groups.get(s.carrierId);
     if (existing) {
-      existing.totalMg += weightMg;
       existing.shipments.push(dto);
     } else {
       groups.set(s.carrierId, {
         carrierId: s.carrierId,
         carrierCode: s.carrier.code,
         carrierName: s.carrier.name,
-        totalMg: weightMg,
         shipments: [dto],
       });
     }
   }
 
-  return Array.from(groups.values()).map((g) => ({
-    carrierId: g.carrierId,
-    carrierCode: g.carrierCode,
-    carrierName: g.carrierName,
-    parcelCount: g.shipments.length,
-    totalWeightKg: (g.totalMg / 1000).toFixed(3),
-    shipments: g.shipments,
-  }));
+  const carrierSummary: HubPendingHandoverCarrierSummaryDto[] = Array.from(summaryMap.values()).map(
+    (s) => ({
+      carrierId: s.carrierId,
+      carrierCode: s.carrierCode,
+      carrierName: s.carrierName,
+      parcelCount: s.count,
+      totalWeightKg: (s.totalMg / 1000).toFixed(3),
+    }),
+  );
+
+  return {
+    groups: Array.from(groups.values()).map((g) => {
+      const carrierTotals = summaryMap.get(g.carrierId);
+      return {
+        carrierId: g.carrierId,
+        carrierCode: g.carrierCode,
+        carrierName: g.carrierName,
+        parcelCount: carrierTotals ? carrierTotals.count : g.shipments.length,
+        totalWeightKg: carrierTotals ? (carrierTotals.totalMg / 1000).toFixed(3) : '0.000',
+        shipments: g.shipments,
+      };
+    }),
+    carrierSummary,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages,
+    },
+    matchingShipmentIds,
+  };
 }
 
 export async function listHubManifests(query: {
   carrierId?: string;
+  from?: string;
+  to?: string;
+  search?: string;
   page: number;
   limit: number;
 }): Promise<HubManifestListResponseDto> {
+  const fromDate = query.from ? new Date(query.from) : undefined;
+  const toDate = query.to ? new Date(query.to) : undefined;
+  const term = query.search?.trim();
+
   const where: Prisma.HubManifestWhereInput = {
     ...(query.carrierId ? { carrierId: query.carrierId } : {}),
+    ...(fromDate || toDate
+      ? {
+          createdAt: {
+            ...(fromDate ? { gte: fromDate } : {}),
+            ...(toDate ? { lte: toDate } : {}),
+          },
+        }
+      : {}),
+    ...(term
+      ? {
+          OR: [
+            { manifestCode: { contains: term, mode: 'insensitive' } },
+            { pickupToken: { contains: term, mode: 'insensitive' } },
+            {
+              shipments: {
+                some: {
+                  shipment: {
+                    OR: [
+                      { awbNumber: { contains: term, mode: 'insensitive' } },
+                      { orderNumber: { contains: term, mode: 'insensitive' } },
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+        }
+      : {}),
   };
   const skip = (query.page - 1) * query.limit;
 
@@ -144,6 +311,9 @@ interface ManifestPdfLineItem {
   destPincode: string;
   weightKg: string;
   paymentLabel: string;
+  binLocation: string;
+  pieceCount: number;
+  handlingSummary: string;
 }
 
 async function generateAndStoreManifestPdf(
@@ -171,6 +341,7 @@ async function generateAndStoreManifestPdf(
     const doc = new PDFDocument({
       size: 'A4',
       margin: 36,
+      bufferPages: true,
       info: {
         Title: `Handover Manifest ${input.manifestCode}`,
         Author: 'MCA Kota Hub',
@@ -182,8 +353,11 @@ async function generateAndStoreManifestPdf(
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    const pageWidth = 595.28 - 72; // A4 width minus margins
-    const left = 36;
+    const pageWidth = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+    const left = doc.page.margins.left;
+    const rowHeight = 16;
+    const bottomLimit = doc.page.height - doc.page.margins.bottom - 40;
+    let currentPage = 1;
 
     // Header
     doc.font('Helvetica-Bold').fontSize(15).text('MCA KOTA HUB - CARRIER HANDOVER MANIFEST', left, 36);
@@ -216,54 +390,105 @@ async function generateAndStoreManifestPdf(
     // Table Header
     const cols = {
       idx: left,
-      awb: left + 28,
-      order: left + 165,
-      pin: left + 310,
-      weight: left + 380,
-      pay: left + 445,
+      awb: left + 22,
+      order: left + 120,
+      pin: left + 215,
+      bin: left + 260,
+      pcs: left + 315,
+      weight: left + 340,
+      pay: left + 392,
+      handling: left + 448,
+    };
+
+    const drawContinuationHeader = (pageNumber: number) => {
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(9)
+        .text(
+          `${input.manifestCode}  ·  ${input.carrierName} (${input.carrierCode})  ·  Page ${pageNumber}`,
+          left,
+          36,
+          { lineBreak: false },
+        );
+      return 54;
     };
 
     const drawTableHeader = (rowY: number) => {
-      doc.font('Helvetica-Bold').fontSize(8.5);
-      doc.text('#', cols.idx, rowY);
-      doc.text('AWB Number', cols.awb, rowY);
-      doc.text('Order Number', cols.order, rowY);
-      doc.text('Dest Pin', cols.pin, rowY);
-      doc.text('Weight', cols.weight, rowY);
-      doc.text('Payment', cols.pay, rowY);
-      doc.moveTo(left, rowY + 13).lineTo(left + pageWidth, rowY + 13).stroke();
-      return rowY + 18;
+      doc.font('Helvetica-Bold').fontSize(8);
+      doc.text('#', cols.idx, rowY, { lineBreak: false });
+      doc.text('AWB', cols.awb, rowY, { lineBreak: false });
+      doc.text('Order #', cols.order, rowY, { lineBreak: false });
+      doc.text('Pin', cols.pin, rowY, { lineBreak: false });
+      doc.text('Bin', cols.bin, rowY, { lineBreak: false });
+      doc.text('Pcs', cols.pcs, rowY, { lineBreak: false });
+      doc.text('Wt', cols.weight, rowY, { lineBreak: false });
+      doc.text('Pay', cols.pay, rowY, { lineBreak: false });
+      doc.text('Handling / Seal', cols.handling, rowY, { lineBreak: false });
+      doc.moveTo(left, rowY + 12).lineTo(left + pageWidth, rowY + 12).stroke();
+      return rowY + 17;
     };
 
     y = drawTableHeader(y);
-    doc.font('Helvetica').fontSize(8.5);
+    doc.font('Helvetica').fontSize(7.5);
 
     input.items.forEach((item, index) => {
-      if (y > 720) {
+      if (y + rowHeight > bottomLimit) {
         doc.addPage();
-        y = drawTableHeader(36);
-        doc.font('Helvetica').fontSize(8.5);
+        currentPage += 1;
+        const contY = drawContinuationHeader(currentPage);
+        y = drawTableHeader(contY);
+        doc.font('Helvetica').fontSize(7.5);
       }
-      doc.text(String(index + 1), cols.idx, y);
-      doc.text(item.awbNumber, cols.awb, y, { width: 132, ellipsis: true });
-      doc.text(item.orderNumber, cols.order, y, { width: 140, ellipsis: true });
-      doc.text(item.destPincode, cols.pin, y);
-      doc.text(`${item.weightKg} kg`, cols.weight, y);
-      doc.text(item.paymentLabel, cols.pay, y, { width: 80, ellipsis: true });
-      y += 16;
+      doc.text(String(index + 1), cols.idx, y, { lineBreak: false });
+      doc.text(item.awbNumber, cols.awb, y, { width: 92, ellipsis: true, lineBreak: false });
+      doc.text(item.orderNumber, cols.order, y, { width: 90, ellipsis: true, lineBreak: false });
+      doc.text(item.destPincode, cols.pin, y, { lineBreak: false });
+      doc.text(item.binLocation, cols.bin, y, { width: 52, ellipsis: true, lineBreak: false });
+      doc.text(String(item.pieceCount), cols.pcs, y, { lineBreak: false });
+      doc.text(`${item.weightKg}`, cols.weight, y, { lineBreak: false });
+      doc.text(item.paymentLabel, cols.pay, y, { width: 52, ellipsis: true, lineBreak: false });
+      doc.text(item.handlingSummary, cols.handling, y, {
+        width: 75,
+        ellipsis: true,
+        lineBreak: false,
+      });
+      y += rowHeight;
     });
 
-    // Signature block
-    const sigY = Math.max(y + 24, 700);
-    if (sigY > 750) {
+    // Signature block — verify >= 90pt vertical room remains before bottom margin
+    const remainingSpace = doc.page.height - doc.page.margins.bottom - y;
+    let finalSigY: number;
+    if (remainingSpace < 90) {
       doc.addPage();
+      currentPage += 1;
+      const contY = drawContinuationHeader(currentPage);
+      finalSigY = contY + 32;
+    } else {
+      finalSigY = Math.max(y + 32, doc.page.height - doc.page.margins.bottom - 58);
     }
-    const finalSigY = sigY > 750 ? 60 : sigY;
+
     doc.moveTo(left, finalSigY).lineTo(left + 200, finalSigY).stroke();
     doc.moveTo(left + 300, finalSigY).lineTo(left + 500, finalSigY).stroke();
     doc.font('Helvetica').fontSize(8.5);
-    doc.text('Kota Hub Operator Signature', left, finalSigY + 6);
-    doc.text(`${input.carrierName} Pickup Executive Signature`, left + 300, finalSigY + 6);
+    doc.text('Kota Hub Operator Signature', left, finalSigY + 6, { lineBreak: false });
+    doc.text(`${input.carrierName} Pickup Executive Signature`, left + 300, finalSigY + 6, {
+      lineBreak: false,
+    });
+
+    // Stamp "Page X of Y" footers cleanly across all buffered pages
+    const range = doc.bufferedPageRange();
+    for (let i = range.start; i < range.start + range.count; i++) {
+      doc.switchToPage(i);
+      const footerY = doc.page.height - doc.page.margins.bottom - 14;
+      doc
+        .font('Helvetica')
+        .fontSize(7.5)
+        .text(`Page ${i - range.start + 1} of ${range.count}`, left, footerY, {
+          width: pageWidth,
+          align: 'right',
+          lineBreak: false,
+        });
+    }
 
     doc.end();
   });
@@ -287,6 +512,12 @@ interface LockedShipmentForManifest {
   actual_hub_weight_kg: Prisma.Decimal | null;
   chargeable_weight_kg: Prisma.Decimal;
   canonical_status: CanonicalStatus;
+  hub_bin_location: string | null;
+  piece_count: number;
+  is_fragile: boolean;
+  is_critical: boolean;
+  insurance_opted: boolean;
+  tamper_evident_seal_no: string | null;
 }
 
 /**
@@ -306,10 +537,9 @@ export async function createHubManifest(
 
   const storage = deps.storage ?? createStorageAdapter();
   let uploadedPdfKey: string | null = null;
-  let cacheIdentifiers: string[] = [];
 
-  try {
-    const manifest = await prisma.$transaction(async (tx) => {
+  const txOutcome = await prisma.$transaction(
+    async (tx) => {
       const carrier = await tx.carrier.findUnique({
         where: { id: input.carrierId },
         include: { config: true },
@@ -320,7 +550,9 @@ export async function createHubManifest(
 
       const lockedRows = await tx.$queryRaw<LockedShipmentForManifest[]>`
         SELECT id, order_number, carrier_id, awb_number, payment_mode, cod_amount,
-               dest_json, actual_hub_weight_kg, chargeable_weight_kg, canonical_status
+               dest_json, actual_hub_weight_kg, chargeable_weight_kg, canonical_status,
+               hub_bin_location, piece_count, is_fragile, is_critical,
+               insurance_opted, tamper_evident_seal_no
         FROM shipments
         WHERE id = ANY(${uniqueIds}::uuid[])
         ORDER BY id
@@ -381,29 +613,24 @@ export async function createHubManifest(
           r.payment_mode === 'COD'
             ? `COD Rs.${r.cod_amount ? fromPaise(toPaise(r.cod_amount)) : '0.00'}`
             : 'PREPAID';
+        const handlingTags: string[] = [];
+        if (r.is_critical) handlingTags.push('CRITICAL');
+        if (r.is_fragile) handlingTags.push('FRAGILE');
+        if (r.insurance_opted) handlingTags.push('FOV');
+        if (r.tamper_evident_seal_no) handlingTags.push(`SEAL:${r.tamper_evident_seal_no}`);
         return {
           awbNumber: r.awb_number ?? 'N/A',
           orderNumber: r.order_number,
           destPincode: dest.pincode ?? '—',
           weightKg: wNum.toFixed(3),
           paymentLabel,
+          binLocation: r.hub_bin_location ?? `BAY-${carrier.code}`,
+          pieceCount: r.piece_count ?? 1,
+          handlingSummary: handlingTags.length > 0 ? handlingTags.join(' ') : 'STD',
         };
       });
 
-      const { storageKey } = await generateAndStoreManifestPdf(
-        {
-          manifestCode,
-          carrierName: carrier.name,
-          carrierCode: carrier.code,
-          pickupToken: pickupRes.pickupToken ?? null,
-          handedOverAt: now,
-          totalWeightKg: (totalMg / 1000).toFixed(3),
-          items: pdfItems,
-        },
-        storage,
-      );
-      uploadedPdfKey = storageKey;
-
+      const expectedPdfKey = `manifests/${manifestCode}.pdf`;
       const createdManifest = await tx.hubManifest.create({
         data: {
           manifestCode,
@@ -411,7 +638,7 @@ export async function createHubManifest(
           hubOperatorId: actor.userId,
           parcelCount: lockedRows.length,
           pickupToken: pickupRes.pickupToken ?? null,
-          manifestPdfUrl: storageKey,
+          manifestPdfUrl: expectedPdfKey,
           handedOverAt: now,
         },
         include: { carrier: { select: { code: true, name: true } } },
@@ -461,21 +688,49 @@ export async function createHubManifest(
         },
       });
 
-      cacheIdentifiers = lockedRows.flatMap((r) =>
+      const cacheIdentifiers = lockedRows.flatMap((r) =>
         r.awb_number ? [r.order_number, r.awb_number] : [r.order_number],
       );
 
-      return serializeManifest(createdManifest);
-    });
+      return {
+        createdManifest,
+        pdfInput: {
+          manifestCode,
+          carrierName: carrier.name,
+          carrierCode: carrier.code,
+          pickupToken: pickupRes.pickupToken ?? null,
+          handedOverAt: now,
+          totalWeightKg: (totalMg / 1000).toFixed(3),
+          items: pdfItems,
+        },
+        cacheIdentifiers,
+      };
+    },
+    { maxWait: 5000, timeout: 15000 },
+  );
 
-    await invalidateTrackingCache(cacheIdentifiers);
-    return manifest;
+  // Render & upload multi-page A4 PDF outside the DB transaction so CPU/IO work never holds PG row locks
+  try {
+    const { storageKey } = await generateAndStoreManifestPdf(txOutcome.pdfInput, storage);
+    uploadedPdfKey = storageKey;
+    if (storageKey !== txOutcome.createdManifest.manifestPdfUrl) {
+      const reconciled = await prisma.hubManifest.update({
+        where: { id: txOutcome.createdManifest.id },
+        data: { manifestPdfUrl: storageKey },
+        include: { carrier: { select: { code: true, name: true } } },
+      });
+      await invalidateTrackingCache(txOutcome.cacheIdentifiers);
+      return serializeManifest(reconciled);
+    }
   } catch (err) {
     if (uploadedPdfKey) {
       await storage.deleteObject(uploadedPdfKey).catch(() => {});
     }
     throw err;
   }
+
+  await invalidateTrackingCache(txOutcome.cacheIdentifiers);
+  return serializeManifest(txOutcome.createdManifest);
 }
 
 export async function getHubManifestPdf(

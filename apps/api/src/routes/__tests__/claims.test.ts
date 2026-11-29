@@ -381,5 +381,56 @@ describe('Lost / Damaged Insurance Claims (FR-CLM)', () => {
 
     const otherWallet = await prisma.wallet.findUniqueOrThrow({ where: { userId: otherUserId } });
     expect(otherWallet.balanceInr.toFixed(2)).toBe('0.00');
+
+    // FOV insured shipment uses insuredValueInr as effectiveCoverageCap instead of base carrier liabilityCapInr (1500)
+    const insuredShip = await prisma.shipment.create({
+      data: {
+        orderNumber: `MCA-CLM-FOV-${Date.now()}`,
+        userId: vendorId,
+        carrierId: dtdcCarrierId,
+        awbNumber: `DTDC-CLM-FOV-${Date.now()}`,
+        direction: 'FORWARD',
+        serviceType: 'SURFACE',
+        fulfillmentMode: 'HUB_DROP',
+        paymentMode: 'PREPAID',
+        declaredValue: '20000.00',
+        insuranceOpted: true,
+        insuredValueInr: '15000.00',
+        insuranceFeeInr: '150.00',
+        originJson: ORIGIN_KOTA,
+        destJson: DEST_DELHI,
+        declaredWeightKg: '1.000',
+        chargeableWeightKg: '1.000',
+        carrierCostInr: '60.00',
+        customerPriceInr: '240.00',
+        gstInr: '36.61',
+        canonicalStatus: 'LOST_OR_DAMAGED',
+      },
+    });
+    createdShipmentIds.push(insuredShip.id);
+
+    const fovClaimRes = await request(app)
+      .post('/api/v1/claims')
+      .set('Authorization', `Bearer ${vendorToken}`)
+      .set('Idempotency-Key', `clm-fov-${Date.now()}`)
+      .send({
+        shipmentId: insuredShip.id,
+        reason: 'LOST',
+        description: 'FOV insured parcel lost in transit',
+        claimedAmountInr: 12000,
+      });
+    expect(fovClaimRes.status).toBe(201);
+    expect(fovClaimRes.body.claim.liabilityCapInr).toBe('15000.00');
+
+    const fovApproveRes = await request(app)
+      .post(`/api/v1/admin/claims/${fovClaimRes.body.claim.id}/adjudicate`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        decision: 'APPROVE',
+        approvedAmountInr: 12000,
+        adminNotes: 'Approved within FOV coverage cap',
+      });
+    expect(fovApproveRes.status).toBe(200);
+    expect(fovApproveRes.body.claim.approvedAmountInr).toBe('12000.00');
   });
 });

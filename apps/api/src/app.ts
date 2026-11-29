@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
+import compression from 'compression';
 import cors from 'cors';
 import helmet from 'helmet';
 import multer from 'multer';
@@ -27,6 +28,7 @@ import { authenticate, requireRole } from './middleware/auth';
 const app = express();
 
 app.use(helmet());
+app.use(compression());
 app.use(
   cors({
     origin: env.webOrigin.split(',').map((o) => o.trim()),

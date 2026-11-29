@@ -809,4 +809,83 @@ describe('Customer & Vendor Portal (/portal)', () => {
     expect(bulkPost).toBeDefined();
     expect(new Headers(bulkPost![1]?.headers).get('Idempotency-Key')).toBeTruthy();
   });
+
+  it('sends capability/FOV filters and separates ineligible carriers with missing requirement chips', async () => {
+    const rateResponseWithIneligible: RateCompareResponseDto = {
+      ...makeRateResponse(),
+      options: [
+        {
+          ...makeRateResponse().options[0],
+          docketFeeInr: 10,
+          odaFeeInr: 50,
+          oversizeFeeInr: 0,
+          handlingSecurityFeeInr: 150,
+          insuranceFeeInr: 100,
+          insuredValueInr: 10000,
+          liabilityCapInr: 1500,
+          effectiveCoverageCapInr: 10000,
+        },
+      ],
+      ineligibleCarriers: [
+        {
+          carrierId: 'car-fedex',
+          carrierCode: 'FEDEX',
+          carrierName: 'FedEx',
+          segment: 'INTL',
+          missingCapabilities: [
+            {
+              code: 'OTP_POD_UNSUPPORTED',
+              label: 'No OTP on Delivery',
+              detail: 'No OTP verification',
+            },
+          ],
+        },
+        {
+          carrierId: 'car-prof',
+          carrierCode: 'PROFESSIONAL',
+          carrierName: 'Professional Couriers',
+          segment: 'PARCEL',
+          missingCapabilities: [
+            {
+              code: 'CRITICAL_UNSUPPORTED',
+              label: 'No Critical / High-Security',
+              detail: 'No critical cargo',
+            },
+            {
+              code: 'INSURANCE_UNAVAILABLE',
+              label: 'No Carrier Insurance (FOV)',
+              detail: 'No FOV',
+            },
+          ],
+        },
+      ],
+    };
+
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify(rateResponseWithIneligible), { status: 200 }));
+
+    const user = userEvent.setup();
+    render(<PortalPage />);
+
+    await user.click(screen.getByLabelText(/Critical \/ High-Security/i));
+    await user.click(screen.getByLabelText(/Add Carrier Insurance \(FOV\)/i));
+    await user.selectOptions(screen.getByLabelText(/Delivery Verification/i), 'OTP_VERIFIED');
+    await user.click(screen.getByRole('button', { name: /Compare Carrier Rates/i }));
+
+    expect(
+      await screen.findByText(/Other Carriers — Missing Requested Requirements \(2\)/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/✗ No OTP on Delivery/i)).toBeInTheDocument();
+    expect(screen.getByText(/✗ No Critical \/ High-Security/i)).toBeInTheDocument();
+    expect(screen.getByText(/✗ No Carrier Insurance \(FOV\)/i)).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Not Eligible' })).toHaveLength(2);
+    expect(screen.getByText(/FOV Insured up to ₹10,000/i)).toBeInTheDocument();
+
+    const compareCall = fetchMock.mock.calls[0];
+    const sent = JSON.parse(compareCall[1]?.body as string);
+    expect(sent.isCritical).toBe(true);
+    expect(sent.insuranceOpted).toBe(true);
+    expect(sent.deliveryVerificationMode).toBe('OTP_VERIFIED');
+  });
 });

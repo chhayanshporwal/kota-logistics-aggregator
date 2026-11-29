@@ -128,27 +128,93 @@ describe('Kota Hub Inward Scan (/hub) & Weight Discrepancy Panel', () => {
       isActive: true,
     });
 
-    const fetchMock = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(
-        new Response(
+    const createObjectUrlSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:mock-inward-label');
+    const revokeObjectUrlSpy = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => undefined);
+
+    const pendingInwardItem = {
+      id: 'ship-incoming-1',
+      orderNumber: 'MCA-20261129-IN1',
+      awbNumber: 'DTDC-1122334455',
+      carrierId: 'car-1',
+      carrierCode: 'DTDC',
+      carrierName: 'DTDC',
+      serviceType: 'SURFACE',
+      fulfillmentMode: 'PICKUP',
+      canonicalStatus: 'LABEL_GENERATED',
+      paymentMode: 'PREPAID',
+      senderName: 'Kota Shop',
+      senderPhone: '9829012345',
+      originCity: 'Kota',
+      originPincode: '324005',
+      receiverName: 'Mumbai Buyer',
+      receiverPhone: '9820012345',
+      destCity: 'Mumbai',
+      destState: 'Maharashtra',
+      destPincode: '400001',
+      declaredWeightKg: '0.500',
+      chargeableWeightKg: '0.500',
+      dimensionsCm: null,
+      pieceCount: 1,
+      isFragile: true,
+      isCritical: false,
+      isOdaPincode: false,
+      deliveryVerificationMode: 'STANDARD',
+      specialHandlingNotes: null,
+      insuranceOpted: false,
+      hubBinLocation: null,
+      bookingChannel: 'PORTAL',
+      createdAt: '2026-11-29T08:00:00.000Z',
+    };
+
+    let scanCallIdx = 0;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/v1/hub/intake-options')) {
+        return new Response(
           JSON.stringify({
-            shipment: makeHubShipment(),
-            actualChargeableKg: '0.500',
-            discrepancy: null,
-            wallet: null,
+            carriers: [{ id: 'car-1', code: 'DTDC', name: 'DTDC', hubHandlingFeeInr: '15.00' }],
+            vendors: [],
           }),
           { status: 200 },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
+        );
+      }
+      if (url.includes('/api/v1/hub/pending-inward')) {
+        return new Response(
+          JSON.stringify({ items: [pendingInwardItem], total: 1 }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/api/v1/shipments/ship-incoming-1/label')) {
+        return new Response(new Blob(['%PDF-1.4 label'], { type: 'application/pdf' }), {
+          status: 200,
+          headers: { 'Content-Disposition': 'inline; filename="DTDC-1122334455.pdf"' },
+        });
+      }
+      if (url.includes('/api/v1/hub/scan/inward')) {
+        scanCallIdx += 1;
+        if (scanCallIdx === 1) {
+          return new Response(
+            JSON.stringify({
+              shipment: makeHubShipment({ hubBinLocation: 'BAY-DTDC', tamperEvidentSealNo: 'SEAL-1' }),
+              actualChargeableKg: '0.500',
+              discrepancy: null,
+              wallet: null,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
           JSON.stringify({
             shipment: makeHubShipment({
               id: 'ship-hub-2',
               awbNumber: 'DTDC-9988776655',
               orderNumber: 'MCA-20260115-0002',
               actualHubWeightKg: '2.000',
+              hubBinLocation: 'BAY-DTDC',
             }),
             actualChargeableKg: '2.000',
             discrepancy: makeDiscrepancy({
@@ -159,8 +225,10 @@ describe('Kota Hub Inward Scan (/hub) & Weight Discrepancy Panel', () => {
             wallet: null,
           }),
           { status: 200 },
-        ),
-      );
+        );
+      }
+      return new Response(JSON.stringify({ groups: [], carrierSummary: [], manifests: [], pagination: { page: 1, limit: 20, total: 0, totalPages: 0 } }), { status: 200 });
+    });
 
     const user = userEvent.setup();
     render(<HubPage />);
@@ -168,16 +236,28 @@ describe('Kota Hub Inward Scan (/hub) & Weight Discrepancy Panel', () => {
     const idInput = await screen.findByLabelText(/AWB \/ Order Barcode/i);
     expect(screen.getByText('Hub Operations')).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: /Admin sections/i })).not.toBeInTheDocument();
+
+    // Expected Incoming table/cards + Print 4x6 Label + Load for Weigh-In
+    expect(await screen.findByText(/Expected Incoming Online Bookings \(1\)/i)).toBeInTheDocument();
+    await user.click(screen.getAllByRole('button', { name: /Print 4×6 Label/i })[0]);
+    await waitFor(() => expect(createObjectUrlSpy).toHaveBeenCalledTimes(1));
+    expect(revokeObjectUrlSpy).toHaveBeenCalled();
+
+    await user.click(screen.getAllByRole('button', { name: /Load for Weigh-In/i })[0]);
+    expect(idInput).toHaveValue('DTDC-1122334455');
+
     const weightInput = screen.getByLabelText(/Actual Scale Weight/i);
+    const binInput = screen.getByLabelText(/Staging Bin/i);
+    const sealInput = screen.getByLabelText(/Tamper-Evident Seal #/i);
     const submitBtn = screen.getByRole('button', { name: /Record Inward Scan/i });
 
-    expect(idInput).toHaveFocus();
-
-    await user.type(idInput, 'DTDC-1122334455');
     await user.type(weightInput, '0.5');
+    await user.type(binInput, 'BAY-DTDC');
+    await user.type(sealInput, 'SEAL-1');
     await user.click(submitBtn);
 
     expect(await screen.findAllByText('Weight Verified')).not.toHaveLength(0);
+    expect(screen.getAllByRole('button', { name: /Go to Manifests/i }).length).toBeGreaterThanOrEqual(1);
 
     await user.type(idInput, 'DTDC-9988776655');
     await user.type(weightInput, '2.0');
@@ -185,10 +265,15 @@ describe('Kota Hub Inward Scan (/hub) & Weight Discrepancy Panel', () => {
 
     expect(await screen.findByText(/Weight Discrepancy Flagged/i)).toBeInTheDocument();
     expect(screen.getByText('HOLD: ₹85.50')).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(
+      fetchMock.mock.calls.filter(([u]) => String(u).includes('/api/v1/hub/scan/inward')),
+    ).toHaveLength(2);
   });
 
   it('renders unified AdminHeader with active Hub Console tab for SUPER_ADMIN on /hub', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ items: [], total: 0, carriers: [], vendors: [] }), { status: 200 }),
+    );
     setAuthSession('adm-tok', 'adm-ref', {
       id: 'admin-1',
       role: 'SUPER_ADMIN',

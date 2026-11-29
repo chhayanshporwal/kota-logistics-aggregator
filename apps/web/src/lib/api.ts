@@ -24,6 +24,10 @@ import type {
   HubCounterBookingsResponseDto,
   HubManifestDto,
   HubManifestListResponseDto,
+  HubParcelOperationalDetailDto,
+  HubParcelSearchResponseDto,
+  HubPendingHandoverResponseDto,
+  HubPendingInwardResponseDto,
   IntegrationMode,
   KycStatus,
   MarkupType,
@@ -34,7 +38,6 @@ import type {
   PaymentInitiateResponseDto,
   PaymentMode,
   PayoutMethod,
-  PendingHandoverGroupDto,
   RateCompareRequestDto,
   RateCompareResponseDto,
   RateZone,
@@ -91,6 +94,26 @@ export interface CarrierConfigDto {
   liabilityCapInr: string;
   claimWindowDays: number;
   disputeWindowHrs: number;
+  supportsFragile?: boolean;
+  supportsCriticalCargo?: boolean;
+  supportsOtpPod?: boolean;
+  supportsSignaturePhotoPod?: boolean;
+  supportsMultiPiece?: boolean;
+  supportsOda?: boolean;
+  supportsOversize?: boolean;
+  maxWeightKg?: string | null;
+  fuelSurchargePct?: string;
+  docketFeeInr?: string;
+  odaSurchargeInr?: string;
+  oversizeThresholdCm?: number;
+  oversizeFeeInr?: string;
+  fragileHandlingFeeInr?: string;
+  criticalSecurityFeeInr?: string;
+  otpPodFeeInr?: string;
+  insuranceAvailable?: boolean;
+  insuranceRatePct?: string;
+  insuranceMinFeeInr?: string;
+  maxInsuredValueInr?: string;
   updatedBy: string | null;
   updatedAt: string;
 }
@@ -147,6 +170,26 @@ export interface UpdateCarrierConfigInput {
   liabilityCapInr?: number;
   claimWindowDays?: number;
   disputeWindowHrs?: number;
+  supportsFragile?: boolean;
+  supportsCriticalCargo?: boolean;
+  supportsOtpPod?: boolean;
+  supportsSignaturePhotoPod?: boolean;
+  supportsMultiPiece?: boolean;
+  supportsOda?: boolean;
+  supportsOversize?: boolean;
+  maxWeightKg?: number | null;
+  fuelSurchargePct?: number;
+  docketFeeInr?: number;
+  odaSurchargeInr?: number;
+  oversizeThresholdCm?: number;
+  oversizeFeeInr?: number;
+  fragileHandlingFeeInr?: number;
+  criticalSecurityFeeInr?: number;
+  otpPodFeeInr?: number;
+  insuranceAvailable?: boolean;
+  insuranceRatePct?: number;
+  insuranceMinFeeInr?: number;
+  maxInsuredValueInr?: number;
 }
 
 export class ApiError extends Error {
@@ -504,6 +547,8 @@ export interface InwardScanRequestDto {
   lengthCm?: number;
   widthCm?: number;
   heightCm?: number;
+  hubBinLocation?: string;
+  tamperEvidentSealNo?: string;
 }
 
 export interface InwardScanResponseDto {
@@ -570,20 +615,100 @@ export async function resolveAdminDiscrepancyApi(
 
 // ── Milestone 3 Hub Manifest APIs ──────────────────────
 
-export async function fetchPendingHandover(): Promise<PendingHandoverGroupDto[]> {
-  const data = await apiFetch<{ groups: PendingHandoverGroupDto[] }>(
-    '/api/v1/hub/pending-handover',
+export interface PendingHandoverQueryParams {
+  carrierId?: string;
+  from?: string;
+  to?: string;
+  paymentMode?: PaymentMode;
+  search?: string;
+  page?: number;
+  limit?: number;
+}
+
+export async function fetchPendingHandover(
+  params?: PendingHandoverQueryParams,
+): Promise<HubPendingHandoverResponseDto> {
+  const query = new URLSearchParams();
+  if (params?.carrierId) query.set('carrierId', params.carrierId);
+  if (params?.from) query.set('from', params.from);
+  if (params?.to) query.set('to', params.to);
+  if (params?.paymentMode) query.set('paymentMode', params.paymentMode);
+  if (params?.search) query.set('search', params.search);
+  query.set('page', String(params?.page ?? 1));
+  query.set('limit', String(params?.limit ?? 50));
+  const qs = query.toString();
+  return apiFetch<HubPendingHandoverResponseDto>(
+    `/api/v1/hub/pending-handover${qs ? `?${qs}` : ''}`,
   );
-  return data.groups;
+}
+
+export const fetchPendingHandoverQueue = fetchPendingHandover;
+
+export async function fetchHubPendingInward(params?: {
+  search?: string;
+  carrierId?: string;
+}): Promise<HubPendingInwardResponseDto> {
+  const query = new URLSearchParams();
+  if (params?.search) query.set('search', params.search);
+  if (params?.carrierId) query.set('carrierId', params.carrierId);
+  const qs = query.toString();
+  return apiFetch<HubPendingInwardResponseDto>(
+    `/api/v1/hub/pending-inward${qs ? `?${qs}` : ''}`,
+  );
+}
+
+export async function updateHubShipmentBinApi(
+  shipmentId: string,
+  payload: { hubBinLocation: string; tamperEvidentSealNo?: string },
+): Promise<{ shipment: HubParcelOperationalDetailDto }> {
+  return apiFetch<{ shipment: HubParcelOperationalDetailDto }>(
+    `/api/v1/hub/shipments/${shipmentId}/bin`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function fetchHubParcels(params?: {
+  search?: string;
+  status?: CanonicalStatus | '';
+  carrierId?: string;
+  page?: number;
+  limit?: number;
+}): Promise<HubParcelSearchResponseDto> {
+  const query = new URLSearchParams();
+  if (params?.search) query.set('search', params.search);
+  if (params?.status) query.set('status', params.status);
+  if (params?.carrierId) query.set('carrierId', params.carrierId);
+  if (params?.page) query.set('page', String(params.page));
+  if (params?.limit) query.set('limit', String(params.limit));
+  const qs = query.toString();
+  return apiFetch<HubParcelSearchResponseDto>(`/api/v1/hub/parcels${qs ? `?${qs}` : ''}`);
+}
+
+export async function fetchHubParcelDetail(
+  shipmentId: string,
+): Promise<HubParcelOperationalDetailDto> {
+  const data = await apiFetch<{ shipment: HubParcelOperationalDetailDto }>(
+    `/api/v1/hub/parcels/${shipmentId}`,
+  );
+  return data.shipment;
 }
 
 export async function fetchHubManifests(params?: {
   carrierId?: string;
+  from?: string;
+  to?: string;
+  search?: string;
   page?: number;
   limit?: number;
 }): Promise<HubManifestListResponseDto> {
   const query = new URLSearchParams();
   if (params?.carrierId) query.set('carrierId', params.carrierId);
+  if (params?.from) query.set('from', params.from);
+  if (params?.to) query.set('to', params.to);
+  if (params?.search) query.set('search', params.search);
   if (params?.page) query.set('page', String(params.page));
   if (params?.limit) query.set('limit', String(params.limit));
   const qs = query.toString();

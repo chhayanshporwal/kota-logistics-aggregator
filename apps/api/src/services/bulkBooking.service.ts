@@ -269,6 +269,14 @@ function buildBookingInputFromCsvRow(raw: Record<string, string>) {
 
   const codRaw = get('codAmountInr');
   const ewayRaw = get('ewayBillNumber');
+  const parseBool = (val: string) => ['true', '1', 'yes', 'y'].includes(val.toLowerCase());
+  const pieceRaw = get('pieceCount');
+  const fragileRaw = get('isFragile');
+  const criticalRaw = get('isCritical');
+  const odaRaw = get('isOdaPincode');
+  const podRaw = get('deliveryVerificationMode');
+  const insRaw = get('insuranceOpted');
+  const notesRaw = get('specialHandlingNotes');
 
   const candidate = {
     carrierCode: get('carrierCode').toUpperCase(),
@@ -281,6 +289,13 @@ function buildBookingInputFromCsvRow(raw: Record<string, string>) {
     declaredValueInr: get('declaredValueInr'),
     ...(codRaw ? { codAmountInr: codRaw } : {}),
     ...(ewayRaw ? { ewayBillNo: ewayRaw } : {}),
+    ...(pieceRaw ? { pieceCount: pieceRaw } : {}),
+    ...(fragileRaw ? { isFragile: parseBool(fragileRaw) } : {}),
+    ...(criticalRaw ? { isCritical: parseBool(criticalRaw) } : {}),
+    ...(odaRaw ? { isOdaPincode: parseBool(odaRaw) } : {}),
+    ...(podRaw ? { deliveryVerificationMode: podRaw.toUpperCase() } : {}),
+    ...(insRaw ? { insuranceOpted: parseBool(insRaw) } : {}),
+    ...(notesRaw ? { specialHandlingNotes: notesRaw } : {}),
     origin: {
       name: get('senderName'),
       phone: get('senderPhone'),

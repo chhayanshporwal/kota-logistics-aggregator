@@ -343,8 +343,9 @@ describe('Kota Hub Walk-In Counter Booking (POS) Pipeline', () => {
     expect(dtdcGroup).toBeDefined();
     expect(dtdcGroup.shipments.map((s: { id: string }) => s.id)).toContain(counterShipmentId);
 
-    // Scoped Desk Printing RBAC: HUB_OPERATOR can print HUB_COUNTER label & invoice, but gets 403 on regular PORTAL shipment
-    const [okLabel, okInv, denyLabel, denyInv] = await Promise.all([
+    // Scoped Desk Printing RBAC: HUB_OPERATOR can print 4x6 labels for ANY non-cancelled shipment (counter or portal),
+    // but GST invoice remains restricted to HUB_COUNTER bookings only (403 on regular PORTAL invoice)
+    const [okLabel, okInv, okPortalLabel, denyInv] = await Promise.all([
       request(app)
         .get(`/api/v1/shipments/${counterShipmentId}/label`)
         .set('Authorization', `Bearer ${staffToken}`)
@@ -365,7 +366,13 @@ describe('Kota Hub Walk-In Counter Booking (POS) Pipeline', () => {
         }),
       request(app)
         .get(`/api/v1/shipments/${portalShipmentId}/label`)
-        .set('Authorization', `Bearer ${staffToken}`),
+        .set('Authorization', `Bearer ${staffToken}`)
+        .buffer(true)
+        .parse((res, cb) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => cb(null, Buffer.concat(chunks)));
+        }),
       request(app)
         .get(`/api/v1/shipments/${portalShipmentId}/invoice`)
         .set('Authorization', `Bearer ${staffToken}`),
@@ -374,7 +381,8 @@ describe('Kota Hub Walk-In Counter Booking (POS) Pipeline', () => {
     expect((okLabel.body as Buffer).subarray(0, 5).toString('utf8')).toBe('%PDF-');
     expect(okInv.status).toBe(200);
     expect((okInv.body as Buffer).subarray(0, 5).toString('utf8')).toBe('%PDF-');
-    expect(denyLabel.status).toBe(403);
+    expect(okPortalLabel.status).toBe(200);
+    expect((okPortalLabel.body as Buffer).subarray(0, 5).toString('utf8')).toBe('%PDF-');
     expect(denyInv.status).toBe(403);
 
     // Walk-in wallet remains at ₹0.00 with balanced ledger rows

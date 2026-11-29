@@ -4,8 +4,15 @@ import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { prisma } from '../db/prisma';
 import { authenticate } from '../middleware/auth';
+import { createIpRateLimiter } from '../middleware/rateLimit';
 import { wrap } from '../utils/asyncWrap';
 import { signAccessToken, signRefreshToken, verifyRefreshToken } from '../utils/jwt';
+
+export const loginRateLimiter = createIpRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 60,
+  keyPrefix: 'auth_login',
+});
 
 const router = Router();
 
@@ -111,6 +118,7 @@ router.post(
 
 router.post(
   '/login',
+  loginRateLimiter.middleware,
   wrap(async (req, res) => {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {

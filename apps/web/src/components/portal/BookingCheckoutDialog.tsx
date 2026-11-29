@@ -191,6 +191,17 @@ export function BookingCheckoutDialog({
           origin,
           destination,
           paymentConfirmation,
+          ...(query.pieceCount ? { pieceCount: query.pieceCount } : {}),
+          ...(query.isFragile ? { isFragile: query.isFragile } : {}),
+          ...(query.isCritical ? { isCritical: query.isCritical } : {}),
+          ...(query.isOdaPincode ? { isOdaPincode: query.isOdaPincode } : {}),
+          ...(query.deliveryVerificationMode
+            ? { deliveryVerificationMode: query.deliveryVerificationMode }
+            : {}),
+          ...(query.specialHandlingNotes
+            ? { specialHandlingNotes: query.specialHandlingNotes }
+            : {}),
+          ...(query.insuranceOpted ? { insuranceOpted: query.insuranceOpted } : {}),
         },
         idempotencyKey,
       );

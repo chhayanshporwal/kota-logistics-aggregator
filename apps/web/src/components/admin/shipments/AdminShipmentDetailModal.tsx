@@ -189,6 +189,19 @@ export function AdminShipmentDetailModal({
                 {detail.bookingChannel}
               </Badge>
               {detail.direction === 'REVERSE' && <Badge variant="warning">REVERSE</Badge>}
+              {detail.handling?.isCritical && <Badge variant="destructive">CRITICAL SECURITY</Badge>}
+              {detail.handling?.isFragile && <Badge variant="warning">FRAGILE</Badge>}
+              {detail.handling?.insuranceOpted && <Badge variant="success">FOV INSURED</Badge>}
+              {detail.handling?.deliveryVerificationMode &&
+                detail.handling.deliveryVerificationMode !== 'STANDARD' && (
+                  <Badge variant="outline">{detail.handling.deliveryVerificationMode}</Badge>
+                )}
+              {detail.handling?.hubBinLocation && (
+                <Badge variant="outline">Bin: {detail.handling.hubBinLocation}</Badge>
+              )}
+              {detail.handling?.tamperEvidentSealNo && (
+                <Badge variant="outline">Seal: {detail.handling.tamperEvidentSealNo}</Badge>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -324,6 +337,21 @@ export function AdminShipmentDetailModal({
                 <dd className="font-mono text-foreground">{detail.ewayBillNo ?? '—'}</dd>
                 <dt className="text-muted-foreground">Booking Channel</dt>
                 <dd className="font-mono text-foreground">{detail.bookingChannel}</dd>
+                {detail.handling && (
+                  <>
+                    <dt className="text-muted-foreground">Pieces / Bin / Seal</dt>
+                    <dd className="font-mono text-foreground">
+                      {detail.handling.pieceCount} pcs • {detail.handling.hubBinLocation ?? '—'} •{' '}
+                      {detail.handling.tamperEvidentSealNo ?? 'No Seal'}
+                    </dd>
+                    {detail.handling.specialHandlingNotes && (
+                      <>
+                        <dt className="text-muted-foreground">Handling Notes</dt>
+                        <dd className="text-foreground">{detail.handling.specialHandlingNotes}</dd>
+                      </>
+                    )}
+                  </>
+                )}
                 {detail.bookedByStaffName && (
                   <>
                     <dt className="text-muted-foreground">Booked By Staff</dt>
@@ -449,6 +477,23 @@ export function AdminShipmentDetailModal({
                 <dd className="font-mono text-foreground">₹{detail.financials.declaredValueInr}</dd>
                 <dt className="text-muted-foreground">Carrier Cost</dt>
                 <dd className="font-mono text-foreground">₹{detail.financials.carrierCostInr}</dd>
+                <dt className="text-muted-foreground">Fuel / Docket / ODA / Oversize</dt>
+                <dd className="font-mono text-foreground">
+                  ₹{detail.financials.fuelSurchargeInr ?? '0.00'} / ₹
+                  {detail.financials.docketFeeInr ?? '0.00'} / ₹{detail.financials.odaFeeInr ?? '0.00'}{' '}
+                  / ₹{detail.financials.oversizeFeeInr ?? '0.00'}
+                </dd>
+                <dt className="text-muted-foreground">Handling &amp; Security</dt>
+                <dd className="font-mono text-foreground">
+                  ₹{detail.financials.handlingSecurityFeeInr ?? '0.00'}
+                </dd>
+                <dt className="text-muted-foreground">Carrier Insurance (FOV)</dt>
+                <dd className="font-mono text-foreground">
+                  ₹{detail.financials.insuranceFeeInr ?? '0.00'}
+                  {detail.handling?.insuranceOpted && detail.financials.insuredValueInr
+                    ? ` (Cover ₹${detail.financials.insuredValueInr})`
+                    : ''}
+                </dd>
                 <dt className="text-muted-foreground">Markup &amp; Handling</dt>
                 <dd className="font-mono text-foreground">₹{detail.financials.markupInr}</dd>
                 <dt className="text-muted-foreground">COD Fee</dt>

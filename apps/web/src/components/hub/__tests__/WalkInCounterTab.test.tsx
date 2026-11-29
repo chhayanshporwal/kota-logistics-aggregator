@@ -338,4 +338,63 @@ describe('WalkInCounterTab (/hub Walk-In Counter POS)', () => {
     ).toBeInTheDocument();
     expect(within(shiftSummary).getByText('1 cancelled')).toBeInTheDocument();
   }, 15000);
+
+  it('supports capability/FOV requirements, separated ineligible carriers UI, and Tamper-Evident Seal on Step 2', async () => {
+    const emptyShift: HubCounterBookingsResponseDto = {
+      bookings: [],
+      summary: {
+        window: 'today',
+        totalCount: 0,
+        cancelledCount: 0,
+        totalCollectedInr: '0.00',
+        refundedTotalInr: '0.00',
+        cashTotalInr: '0.00',
+        upiTotalInr: '0.00',
+        cardTotalInr: '0.00',
+      },
+      pagination: { page: 1, limit: 20, total: 0, totalPages: 0 },
+    };
+
+    const rateWithIneligible: RateCompareResponseDto = {
+      ...RATES_MOCK,
+      options: [RATES_MOCK.options[0]],
+      ineligibleCarriers: [
+        {
+          carrierId: 'car-trackon',
+          carrierCode: 'TRACKON',
+          carrierName: 'Trackon',
+          segment: 'PARCEL',
+          missingCapabilities: [
+            {
+              code: 'CRITICAL_UNSUPPORTED',
+              label: 'No Critical / High-Security',
+              detail: 'Unsupported',
+            },
+          ],
+        },
+      ],
+    };
+
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify(emptyShift), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(rateWithIneligible), { status: 200 }));
+
+    const user = userEvent.setup();
+    render(<WalkInCounterTab />);
+
+    await screen.findByText(/No walk-in counter bookings found for this shift window/i);
+    await user.click(screen.getByLabelText(/Critical \/ High-Security/i));
+    await user.click(screen.getByRole('button', { name: /Compare Retail Rates/i }));
+
+    expect(
+      await screen.findByText(/Other Carriers — Missing Requested Requirements \(1\)/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/✗ No Critical \/ High-Security/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Tamper-Evident Seal #/i)).toBeInTheDocument();
+
+    const compareCall = fetchMock.mock.calls.find(([u]) => String(u).includes('/api/v1/rates/compare'));
+    const body = JSON.parse(compareCall![1]?.body as string);
+    expect(body.isCritical).toBe(true);
+  });
 });

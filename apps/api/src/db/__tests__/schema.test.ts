@@ -20,6 +20,7 @@ import {
   BulkRowStatus,
   BookingChannel,
   CounterPaymentMode,
+  DeliveryVerificationMode,
 } from '@prisma/client';
 
 describe('Prisma Schema Validation', () => {
@@ -180,6 +181,13 @@ describe('Prisma Schema Validation', () => {
       'declaredValue',
       'codAmount',
       'carrierCodSettledInr',
+      'insuredValueInr',
+      'insuranceFeeInr',
+      'fuelSurchargeInr',
+      'docketFeeInr',
+      'odaFeeInr',
+      'oversizeFeeInr',
+      'handlingSecurityFeeInr',
     ];
     for (const name of currencyFields) {
       const field = shipment!.fields.find((f) => f.name === name);
@@ -265,11 +273,30 @@ describe('Prisma Schema Validation', () => {
 
   it('uses Decimal for all currency fields on CarrierConfig', () => {
     const config = Prisma.dmmf.datamodel.models.find((m) => m.name === 'CarrierConfig');
-    const currencyFields = ['retailMarkup', 'vendorMarkup', 'hubHandlingFee', 'codFeeMin', 'liabilityCapInr'];
+    const currencyFields = [
+      'retailMarkup',
+      'vendorMarkup',
+      'hubHandlingFee',
+      'codFeeMin',
+      'liabilityCapInr',
+      'docketFeeInr',
+      'odaSurchargeInr',
+      'oversizeFeeInr',
+      'fragileHandlingFeeInr',
+      'criticalSecurityFeeInr',
+      'otpPodFeeInr',
+      'insuranceMinFeeInr',
+      'maxInsuredValueInr',
+    ];
     for (const name of currencyFields) {
       const field = config!.fields.find((f) => f.name === name);
       expect(field?.type, `${name} must be Decimal`).toBe('Decimal');
     }
+    expect(Object.values(DeliveryVerificationMode)).toEqual([
+      'STANDARD',
+      'OTP_VERIFIED',
+      'SIGNATURE_PHOTO_POD',
+    ]);
   });
 
   // ── Key unique constraints ───────────────────────────

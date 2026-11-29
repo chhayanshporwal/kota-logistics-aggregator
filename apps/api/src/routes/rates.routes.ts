@@ -7,6 +7,7 @@ import { wrap } from '../utils/asyncWrap';
 export const ratesRateLimiter = createIpRateLimiter({
   windowMs: 60_000,
   maxRequests: 60,
+  keyPrefix: 'rates_compare',
 });
 
 const router = Router();

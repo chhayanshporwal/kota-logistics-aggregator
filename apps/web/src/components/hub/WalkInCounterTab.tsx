@@ -26,12 +26,20 @@ import {
   type AdminShipmentWindow,
   type CounterPaymentMode,
   type HubCounterBookingsResponseDto,
+  type IneligibleCarrierDto,
   type RateComparisonOptionDto,
   type ServiceType,
   type ShipmentDto,
   type ShipmentType,
   type WalkInCounterBookingResponseDto,
 } from '@mca/shared';
+import {
+  DEFAULT_SHIPMENT_REQUIREMENTS,
+  getRateExtraSurchargesTotal,
+  IneligibleCarriersSeparator,
+  ShipmentRequirementsControls,
+  type ShipmentRequirementsState,
+} from '@/components/portal/RateCapabilitiesShared';
 import {
   ApiError,
   cancelHubCounterBooking,
@@ -105,6 +113,11 @@ export function WalkInCounterTab() {
   const [heightCm, setHeightCm] = useState('');
   const [shipmentType, setShipmentType] = useState<ShipmentType>('PARCEL');
   const [declaredValueInr, setDeclaredValueInr] = useState('1500');
+  const [requirements, setRequirements] = useState<ShipmentRequirementsState>(
+    DEFAULT_SHIPMENT_REQUIREMENTS,
+  );
+  const [ineligibleCarriers, setIneligibleCarriers] = useState<IneligibleCarrierDto[]>([]);
+  const [tamperEvidentSealNo, setTamperEvidentSealNo] = useState('');
 
   const [carrierSearch, setCarrierSearch] = useState('');
   const [serviceFilter, setServiceFilter] = useState<'ALL' | ServiceType>('ALL');
@@ -239,6 +252,7 @@ export function WalkInCounterTab() {
 
   function resetCustomerAndPaymentForm() {
     setOptions([]);
+    setIneligibleCarriers([]);
     setQuoteError(null);
     resetQuoteFilters();
     setDestPincode('');
@@ -248,6 +262,8 @@ export function WalkInCounterTab() {
     setLengthCm('');
     setWidthCm('');
     setHeightCm('');
+    setRequirements(DEFAULT_SHIPMENT_REQUIREMENTS);
+    setTamperEvidentSealNo('');
     setSenderName('');
     setSenderPhone('');
     setSenderLine1(DEFAULT_SENDER_LINE1);
@@ -298,6 +314,7 @@ export function WalkInCounterTab() {
 
     setIsQuoting(true);
     try {
+      const pieces = Math.max(1, Math.floor(Number(requirements.pieceCount) || 1));
       const res = await compareRates({
         originPincode: origin,
         destinationPincode: dest,
@@ -308,8 +325,15 @@ export function WalkInCounterTab() {
         paymentMode: 'PREPAID',
         declaredValueInr: declared,
         shipmentType,
+        pieceCount: pieces,
+        isFragile: requirements.isFragile,
+        isCritical: requirements.isCritical,
+        isOdaPincode: requirements.isOdaPincode,
+        deliveryVerificationMode: requirements.deliveryVerificationMode,
+        insuranceOpted: requirements.insuranceOpted,
       });
       setOptions(res.options);
+      setIneligibleCarriers(res.ineligibleCarriers ?? []);
       setSelectedOption(res.options[0] ?? null);
       idempotencyKeyRef.current = makeIdempotencyKey();
       setReceipt(null);
@@ -391,6 +415,18 @@ export function WalkInCounterTab() {
           },
           counterPaymentMode,
           ...(counterPaymentRef.trim() ? { counterPaymentRef: counterPaymentRef.trim() } : {}),
+          pieceCount: Math.max(1, Math.floor(Number(requirements.pieceCount) || 1)),
+          isFragile: requirements.isFragile,
+          isCritical: requirements.isCritical,
+          isOdaPincode: requirements.isOdaPincode,
+          deliveryVerificationMode: requirements.deliveryVerificationMode,
+          insuranceOpted: requirements.insuranceOpted,
+          ...(requirements.specialHandlingNotes.trim()
+            ? { specialHandlingNotes: requirements.specialHandlingNotes.trim() }
+            : {}),
+          ...(tamperEvidentSealNo.trim()
+            ? { tamperEvidentSealNo: tamperEvidentSealNo.trim() }
+            : {}),
         },
         idempotencyKeyRef.current,
       );
@@ -737,6 +773,13 @@ export function WalkInCounterTab() {
               {isQuoting ? 'Quoting...' : 'Compare Retail Rates'}
             </Button>
           </div>
+          <div className="sm:col-span-2 lg:col-span-6">
+            <ShipmentRequirementsControls
+              idPrefix="counter"
+              value={requirements}
+              onChange={setRequirements}
+            />
+          </div>
         </form>
 
         {quoteError && (
@@ -857,7 +900,26 @@ export function WalkInCounterTab() {
                               {tag}
                             </Badge>
                           ))}
+                          {opt.effectiveCoverageCapInr !== undefined && (
+                            <Badge variant={opt.insuranceFeeInr && opt.insuranceFeeInr > 0 ? 'success' : 'outline'}>
+                              {opt.insuranceFeeInr && opt.insuranceFeeInr > 0
+                                ? `FOV ₹${opt.effectiveCoverageCapInr.toLocaleString('en-IN')}`
+                                : `Cap ₹${opt.effectiveCoverageCapInr.toLocaleString('en-IN')}`}
+                            </Badge>
+                          )}
                         </div>
+                        <p className="text-[11px] text-muted-foreground">
+                          Base+Fuel ₹{(opt.baseFreightInr + opt.fuelSurchargeInr).toFixed(2)}
+                          {getRateExtraSurchargesTotal(opt) > 0
+                            ? ` • Extras ₹${getRateExtraSurchargesTotal(opt).toFixed(2)}`
+                            : ''}
+                          {(opt.handlingSecurityFeeInr ?? 0) > 0
+                            ? ` • Sec ₹${(opt.handlingSecurityFeeInr ?? 0).toFixed(2)}`
+                            : ''}
+                          {(opt.insuranceFeeInr ?? 0) > 0
+                            ? ` • FOV ₹${(opt.insuranceFeeInr ?? 0).toFixed(2)}`
+                            : ''}
+                        </p>
                       </div>
 
                       <div className="mt-3 flex items-center justify-between border-t border-border pt-2.5">
@@ -887,6 +949,10 @@ export function WalkInCounterTab() {
               </div>
             )}
           </div>
+        )}
+
+        {ineligibleCarriers.length > 0 && (
+          <IneligibleCarriersSeparator ineligibleCarriers={ineligibleCarriers} />
         )}
       </section>
 
@@ -1013,6 +1079,18 @@ export function WalkInCounterTab() {
                   onChange={(e) => setCounterPaymentRef(e.target.value)}
                   placeholder={counterPaymentMode === 'UPI' ? 'UPI UTR / Ref' : 'Slip / Auth code'}
                   required={counterPaymentMode !== 'CASH'}
+                />
+              </div>
+              <div>
+                <label htmlFor="counter-seal-no" className="mb-1 block text-xs font-medium text-foreground">
+                  Tamper-Evident Seal # (Optional)
+                </label>
+                <Input
+                  id="counter-seal-no"
+                  value={tamperEvidentSealNo}
+                  onChange={(e) => setTamperEvidentSealNo(e.target.value)}
+                  maxLength={80}
+                  placeholder="e.g. SEAL-KOTA-0042"
                 />
               </div>
               {requiresEway && (

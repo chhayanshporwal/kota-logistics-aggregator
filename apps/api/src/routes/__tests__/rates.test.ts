@@ -13,6 +13,8 @@ import { ratesRateLimiter } from '../rates.routes';
 import {
   compareRates,
   computeDynamicCarrierPricing,
+  evaluateCarrierCapabilities,
+  invalidateActiveCarriersCache,
   withCarrierTimeout,
 } from '../../services/rateComparison.service';
 
@@ -57,9 +59,10 @@ describe('Rate Comparison Engine (POST /api/v1/rates/compare)', () => {
     professionalId = professional.id;
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     ratesRateLimiter.configure({ windowMs: 60_000, maxRequests: 60 });
     ratesRateLimiter.reset();
+    await invalidateActiveCarriersCache();
   });
 
   afterAll(async () => {
@@ -86,6 +89,7 @@ describe('Rate Comparison Engine (POST /api/v1/rates/compare)', () => {
       where: { entityId: { in: [dtdcId, trackonId, professionalId] } },
     });
     await seedDatabase(prisma, env.encryptionKey);
+    await invalidateActiveCarriersCache();
     await prisma.$disconnect();
   });
 
@@ -179,6 +183,7 @@ describe('Rate Comparison Engine (POST /api/v1/rates/compare)', () => {
           eddMaxDays: 4,
         },
       });
+      await invalidateActiveCarriersCache();
 
       // Registry where DTDC (API) and TRACKON (HYBRID) both hang past 30ms
       const registry = new CarrierRegistry();
@@ -396,6 +401,7 @@ describe('Rate Comparison Engine (POST /api/v1/rates/compare)', () => {
         where: { id: professionalId },
         data: { integrationMode: 'RATE_CARD' },
       });
+      await invalidateActiveCarriersCache();
 
       const res = await request(app).post('/api/v1/rates/compare').send({
         originPincode: '324005',
@@ -487,6 +493,185 @@ describe('Rate Comparison Engine (POST /api/v1/rates/compare)', () => {
       const limited = await request(app).post('/api/v1/rates/compare').send(validPayload);
       expect(limited.status).toBe(429);
       expect(limited.headers['retry-after']).toBeDefined();
+    });
+
+    it('pre-filters ineligible carriers before adapter calls, computes surcharges/FOV in paise, and invalidates Redis config cache on PUT', async () => {
+      // 1. Pre-filter: FEDEX (no OTP POD) and PROFESSIONAL (no fragile/critical/FOV/OTP) must NEVER have getRates() called
+      const spyRegistry = new CarrierRegistry();
+      const fedexGetRatesSpy = vi.fn();
+      const fedexCheckSpy = vi.fn();
+      const dtdcBase = new MockCarrierAdapter({
+        carrierCode: 'DTDC',
+        segment: 'PARCEL',
+        rules: { volumetricDivisor: 5000, minWeightKg: 0.5, weightSlabKg: 0.5 },
+      });
+
+      const fedexBase = new MockCarrierAdapter({
+        carrierCode: 'FEDEX',
+        segment: 'INTL',
+        rules: { volumetricDivisor: 5000, minWeightKg: 0.5, weightSlabKg: 0.5 },
+      });
+
+      spyRegistry.register({
+        carrierCode: 'FEDEX',
+        checkServiceability: fedexCheckSpy,
+        getRates: fedexGetRatesSpy,
+        createShipment: (p) => fedexBase.createShipment(p),
+        trackShipment: (awb) => fedexBase.trackShipment(awb),
+        schedulePickup: (m, a) => fedexBase.schedulePickup(m, a),
+        cancelShipment: (awb) => fedexBase.cancelShipment(awb),
+        createReversePickup: (p) => fedexBase.createReversePickup(p),
+        parseWebhook: (h, r) => fedexBase.parseWebhook(h, r),
+      });
+      spyRegistry.register(dtdcBase);
+
+      const preFiltered = await compareRates(
+        {
+          originPincode: '324005',
+          destinationPincode: '400001',
+          weightKg: 2,
+          paymentMode: 'PREPAID',
+          declaredValueInr: 12000,
+          shipmentType: 'PARCEL',
+          isFragile: true,
+          isCritical: true,
+          deliveryVerificationMode: 'OTP_VERIFIED',
+          insuranceOpted: true,
+        },
+        { registry: spyRegistry },
+      );
+
+      expect(fedexCheckSpy).not.toHaveBeenCalled();
+      expect(fedexGetRatesSpy).not.toHaveBeenCalled();
+
+      // Eligible options contain DTDC / BLUEDART / DELHIVERY (support Critical + OTP POD + FOV + Fragile)
+      expect(preFiltered.options.some((o) => o.carrierCode === 'DTDC')).toBe(true);
+      expect(preFiltered.options.some((o) => o.carrierCode === 'FEDEX')).toBe(false);
+
+      // Deduplicated ineligibleCarriers: 1 entry per ineligible carrier
+      const ineligible = preFiltered.ineligibleCarriers ?? [];
+      const fedexEntry = ineligible.find((c) => c.carrierCode === 'FEDEX');
+      const profEntry = ineligible.find((c) => c.carrierCode === 'PROFESSIONAL');
+      expect(fedexEntry).toBeDefined();
+      expect(fedexEntry!.missingCapabilities.some((g) => g.code === 'OTP_POD_UNSUPPORTED')).toBe(true);
+      expect(profEntry).toBeDefined();
+      expect(ineligible.filter((c) => c.carrierCode === 'DTDC')).toHaveLength(0);
+      expect(ineligible.filter((c) => c.carrierCode === 'FEDEX')).toHaveLength(1);
+
+      // 2. Integer-paise surcharges & FOV math check
+      const surchargeBreakdown = computeDynamicCarrierPricing(
+        { baseFreightInr: 100, fuelSurchargeInr: 10 },
+        {
+          volumetricDivisor: 5000,
+          minWeightKg: '0.5',
+          weightSlabKg: '0.5',
+          markupType: 'PCT',
+          retailMarkup: '10.00',
+          vendorMarkup: '10.00',
+          hubHandlingFee: '15.00',
+          codFeePct: '2.00',
+          codFeeMin: '30.00',
+          fuelSurchargePct: '0.00',
+          docketFeeInr: '20.00',
+          odaSurchargeInr: '150.00',
+          oversizeThresholdCm: 120,
+          oversizeFeeInr: '200.00',
+          fragileHandlingFeeInr: '50.00',
+          criticalSecurityFeeInr: '150.00',
+          otpPodFeeInr: '15.00',
+          insuranceAvailable: true,
+          insuranceRatePct: '1.00',
+          insuranceMinFeeInr: '50.00',
+          maxInsuredValueInr: '100000.00',
+          liabilityCapInr: '1500.00',
+          supportsFragile: true,
+          supportsCriticalCargo: true,
+          supportsOtpPod: true,
+          supportsSignaturePhotoPod: true,
+          supportsMultiPiece: true,
+          supportsOda: true,
+          supportsOversize: true,
+          maxWeightKg: '50.00',
+        } as unknown as CarrierConfig,
+        {
+          userRole: 'RETAIL_CUSTOMER',
+          paymentMode: 'PREPAID',
+          codAmountInr: 0,
+          gstRatePct: 18,
+          declaredValueInr: 10000,
+          dimensionsCm: { length: 130, width: 20, height: 20 },
+          isFragile: true,
+          isCritical: true,
+          isOdaPincode: true,
+          deliveryVerificationMode: 'OTP_VERIFIED',
+          insuranceOpted: true,
+        },
+      );
+      // docket=20, oda=150, oversize=200 -> carrierCost = 110 + 370 = 480
+      // handlingSecurity = 50 + 150 + 15 = 215; insurance = max(50, 1% of 10000 = 100) = 100
+      // markup = 10% of 110 = 11; hubHandling = 15
+      // subtotal = 480 + 215 + 100 + 15 + 11 = 821; gst 18% = 147.78; final = 968.78
+      expect(surchargeBreakdown.docketFeeInr).toBe(20);
+      expect(surchargeBreakdown.odaFeeInr).toBe(150);
+      expect(surchargeBreakdown.oversizeFeeInr).toBe(200);
+      expect(surchargeBreakdown.handlingSecurityFeeInr).toBe(215);
+      expect(surchargeBreakdown.insuranceFeeInr).toBe(100);
+      expect(surchargeBreakdown.effectiveCoverageCapInr).toBe(10000);
+      expect(surchargeBreakdown.subtotalInr).toBe(821);
+      expect(surchargeBreakdown.gstInr).toBe(147.78);
+      expect(surchargeBreakdown.finalPriceInr).toBe(968.78);
+
+      expect(
+        evaluateCarrierCapabilities(
+          {
+            supportsFragile: true,
+            supportsCriticalCargo: false,
+            supportsOtpPod: false,
+            supportsSignaturePhotoPod: true,
+            supportsMultiPiece: false,
+            supportsOda: true,
+            supportsOversize: false,
+            oversizeThresholdCm: 100,
+            maxWeightKg: '10.00',
+            insuranceAvailable: false,
+            maxInsuredValueInr: '0.00',
+          } as unknown as CarrierConfig,
+          { weightKg: 12, lengthCm: 110, declaredValueInr: 1000, pieceCount: 2, isCritical: true },
+        ).map((g) => g.code),
+      ).toEqual([
+        'CRITICAL_UNSUPPORTED',
+        'MULTI_PIECE_UNSUPPORTED',
+        'OVERSIZE_UNSUPPORTED',
+        'MAX_WEIGHT_EXCEEDED',
+      ]);
+
+      // 3. Redis config cache population & invalidation on PUT /api/v1/admin/carriers/:id/config
+      const prime = await request(app).post('/api/v1/rates/compare').send({
+        destinationPincode: '400001',
+        weightKg: 1,
+        paymentMode: 'PREPAID',
+        declaredValueInr: 500,
+        shipmentType: 'PARCEL',
+      });
+      expect(prime.status).toBe(200);
+
+      const putRes = await request(app)
+        .put(`/api/v1/admin/carriers/${dtdcId}/config`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ docketFeeInr: 45 });
+      expect(putRes.status).toBe(200);
+
+      const afterPut = await request(app).post('/api/v1/rates/compare').send({
+        destinationPincode: '400001',
+        weightKg: 1,
+        paymentMode: 'PREPAID',
+        declaredValueInr: 500,
+        shipmentType: 'PARCEL',
+      });
+      const updatedDtdc = (afterPut.body as RateCompareResponseDto).options.find(
+        (o) => o.carrierCode === 'DTDC',
+      )!;
+      expect(updatedDtdc.docketFeeInr).toBe(45);
     });
   });
 });

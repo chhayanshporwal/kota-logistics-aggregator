@@ -13,6 +13,7 @@ const IDENTIFIER_REGEX = /^[A-Za-z0-9_-]{2,80}$/;
 export const trackRateLimiter = createIpRateLimiter({
   windowMs: 60_000,
   maxRequests: 60,
+  keyPrefix: 'track',
 });
 
 function buildCacheKey(identifier: string): string {

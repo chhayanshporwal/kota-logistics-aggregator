@@ -1,4 +1,10 @@
-import type { AddressInfo, FulfillmentMode, PaymentMode, ServiceType } from '@mca/shared';
+import type {
+  AddressInfo,
+  DeliveryVerificationMode,
+  FulfillmentMode,
+  PaymentMode,
+  ServiceType,
+} from '@mca/shared';
 import bwipjs from 'bwip-js';
 import PDFDocument from 'pdfkit';
 import type { IStorageAdapter } from '../storage/storage.adapter';
@@ -20,6 +26,14 @@ export interface ShippingLabelInput {
   routingCode: string | null;
   origin: AddressInfo;
   destination: AddressInfo;
+  pieceCount?: number;
+  isFragile?: boolean;
+  isCritical?: boolean;
+  isOdaPincode?: boolean;
+  deliveryVerificationMode?: DeliveryVerificationMode;
+  specialHandlingNotes?: string | null;
+  tamperEvidentSealNo?: string | null;
+  insuranceOpted?: boolean;
 }
 
 function formatAddressLines(addr: AddressInfo): string {
@@ -145,8 +159,48 @@ export async function generateAndStoreShippingLabel(
     }
     y += 42;
 
+    // Handling, Security, POD & FOV Strip (Zero Freight Prices)
+    const handlingBadges: string[] = [];
+    if (input.isCritical) handlingBadges.push('CRITICAL / HIGH SECURITY');
+    if (input.isFragile) handlingBadges.push('FRAGILE - HANDLE WITH CARE');
+    if (input.deliveryVerificationMode === 'OTP_VERIFIED') handlingBadges.push('OTP POD');
+    else if (input.deliveryVerificationMode === 'SIGNATURE_PHOTO_POD') {
+      handlingBadges.push('SIGNATURE POD');
+    }
+    if (input.insuranceOpted) handlingBadges.push('INSURED (FOV)');
+    if (input.isOdaPincode) handlingBadges.push('ODA');
+    if ((input.pieceCount ?? 1) > 1) handlingBadges.push(`PCS: ${input.pieceCount}`);
+    if (input.tamperEvidentSealNo) handlingBadges.push(`SEAL: ${input.tamperEvidentSealNo}`);
+
+    const cleanNotes = input.specialHandlingNotes?.trim() || null;
+    if (handlingBadges.length > 0 || cleanNotes) {
+      const stripHeight = cleanNotes ? 32 : 20;
+      doc.rect(left, y, contentWidth, stripHeight).stroke();
+      if (handlingBadges.length > 0) {
+        doc
+          .font('Helvetica-Bold')
+          .fontSize(7)
+          .text(handlingBadges.join('  |  '), left + 5, y + 4, {
+            width: contentWidth - 10,
+            lineBreak: false,
+            ellipsis: true,
+          });
+      }
+      if (cleanNotes) {
+        doc
+          .font('Helvetica')
+          .fontSize(6.5)
+          .text(`Note: ${cleanNotes}`, left + 5, y + 16, {
+            width: contentWidth - 10,
+            lineBreak: false,
+            ellipsis: true,
+          });
+      }
+      y += stripHeight + 4;
+    }
+
     // Receiver (TO)
-    const toHeight = input.fulfillmentMode === 'HUB_DROP' ? 92 : 104;
+    const toHeight = input.fulfillmentMode === 'HUB_DROP' ? 80 : 90;
     doc.rect(left, y, contentWidth, toHeight).stroke();
     doc.font('Helvetica-Bold').fontSize(8).text('DELIVER TO:', left + 6, y + 5);
     doc.font('Helvetica').fontSize(8.5).text(formatAddressLines(input.destination), left + 6, y + 16, {
@@ -157,7 +211,7 @@ export async function generateAndStoreShippingLabel(
     y += toHeight + 4;
 
     // Sender (FROM)
-    const remainingHeight = Math.max(66, 420 - y);
+    const remainingHeight = Math.max(56, 420 - y);
     doc.rect(left, y, contentWidth, remainingHeight).stroke();
     doc.font('Helvetica-Bold').fontSize(7.5).text('FROM (RETURN ADDRESS):', left + 6, y + 5);
     doc.font('Helvetica').fontSize(7.5).text(formatAddressLines(input.origin), left + 6, y + 15, {

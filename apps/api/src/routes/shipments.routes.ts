@@ -46,7 +46,18 @@ function handleServiceError(res: Response, err: unknown): boolean {
     err instanceof InvoiceError ||
     err instanceof BulkBookingError
   ) {
-    res.status(err.statusCode).json({ error: err.message, code: err.code });
+    const body: Record<string, unknown> = { error: err.message, code: err.code };
+    if (err instanceof ShipmentError && err.details !== undefined) {
+      body.details = err.details;
+      if (
+        err.details &&
+        typeof err.details === 'object' &&
+        'missingCapabilities' in err.details
+      ) {
+        body.missingCapabilities = (err.details as { missingCapabilities: unknown }).missingCapabilities;
+      }
+    }
+    res.status(err.statusCode).json(body);
     return true;
   }
   if (err instanceof StorageObjectNotFoundError) {

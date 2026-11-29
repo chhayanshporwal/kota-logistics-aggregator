@@ -361,7 +361,7 @@ export default function AdminClaimsPage() {
               <p className="text-foreground">{target.description}</p>
               <p className="mt-1.5 text-muted-foreground">
                 Declared: <strong>₹{target.declaredValueInr}</strong> • Claimed:{' '}
-                <strong>₹{target.claimedAmountInr}</strong> • Carrier Cap:{' '}
+                <strong>₹{target.claimedAmountInr}</strong> • Coverage Cap (Carrier/FOV):{' '}
                 <strong>₹{target.liabilityCapInr}</strong> • Max: ₹{maxClaimPayableInr(target)}
               </p>
             </div>

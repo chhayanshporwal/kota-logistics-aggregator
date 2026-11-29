@@ -10,11 +10,13 @@ import {
 } from '@prisma/client';
 import {
   CANONICAL_STATUSES,
+  DELIVERY_VERIFICATION_MODES,
   FULFILLMENT_MODES,
   PAYMENT_MODES,
   SERVICE_TYPES,
   SHIPMENT_TYPES,
   type AddressInfo,
+  type CarrierCapabilityGapDto,
   type CreateShipmentResponseDto,
   type DimensionsCm,
   type ShipmentCancelResponseDto,
@@ -31,6 +33,7 @@ import { generateAndStoreShippingLabel } from './label.service';
 import { ensureInvoiceForShipment } from './invoice.service';
 import { PaymentGatewayError, verifyPaymentSignature } from './paymentGateway.stub';
 import {
+  CarrierCapabilityRejectedError,
   getAuthoritativeQuoteForBooking,
   resolveCarrierAdapter,
   type CarrierWithConfigAndCards,
@@ -49,6 +52,7 @@ export class ShipmentError extends Error {
     public readonly statusCode: number,
     public readonly code: string,
     message: string,
+    public readonly details?: unknown,
   ) {
     super(message);
     this.name = 'ShipmentError';
@@ -103,6 +107,14 @@ export const createShipmentSchema = z
         gatewaySignature: z.string().trim().min(1),
       })
       .optional(),
+    pieceCount: z.coerce.number().int().min(1).max(500).default(1),
+    isFragile: z.boolean().default(false),
+    isCritical: z.boolean().default(false),
+    isOdaPincode: z.boolean().default(false),
+    deliveryVerificationMode: z.enum(DELIVERY_VERIFICATION_MODES).default('STANDARD'),
+    specialHandlingNotes: z.preprocess(emptyToUndefined, z.string().trim().max(300).optional()),
+    tamperEvidentSealNo: z.preprocess(emptyToUndefined, z.string().trim().max(80).optional()),
+    insuranceOpted: z.boolean().default(false),
   })
   .refine((d) => !(d.paymentMode === 'COD' && (d.codAmountInr === undefined || d.codAmountInr <= 0)), {
     message: 'codAmountInr is required and must be positive for COD shipments',
@@ -180,6 +192,22 @@ export function serializeShipment(s: ShipmentWithCarrier): ShipmentDto {
     bookedByStaffName: s.bookedByStaff?.name ?? null,
     counterPaymentMode: s.counterPaymentMode ?? null,
     counterPaymentRef: s.counterPaymentRef ?? null,
+    hubBinLocation: s.hubBinLocation ?? null,
+    pieceCount: s.pieceCount,
+    isFragile: s.isFragile,
+    isCritical: s.isCritical,
+    isOdaPincode: s.isOdaPincode,
+    deliveryVerificationMode: s.deliveryVerificationMode,
+    specialHandlingNotes: s.specialHandlingNotes ?? null,
+    tamperEvidentSealNo: s.tamperEvidentSealNo ?? null,
+    insuranceOpted: s.insuranceOpted,
+    insuredValueInr: fromPaise(toPaise(s.insuredValueInr)),
+    insuranceFeeInr: fromPaise(toPaise(s.insuranceFeeInr)),
+    fuelSurchargeInr: fromPaise(toPaise(s.fuelSurchargeInr)),
+    docketFeeInr: fromPaise(toPaise(s.docketFeeInr)),
+    odaFeeInr: fromPaise(toPaise(s.odaFeeInr)),
+    oversizeFeeInr: fromPaise(toPaise(s.oversizeFeeInr)),
+    handlingSecurityFeeInr: fromPaise(toPaise(s.handlingSecurityFeeInr)),
     createdAt: s.createdAt.toISOString(),
     updatedAt: s.updatedAt.toISOString(),
     trackingEvents: s.trackingEvents?.map(serializeTrackingEvent),
@@ -206,9 +234,10 @@ export interface ShipmentServiceDeps {
 export async function createShipmentBooking(
   actor: { userId: string; role: UserRole },
   rawIdempotencyKey: string,
-  payload: ValidatedCreateShipmentInput,
+  rawPayload: z.input<typeof createShipmentSchema>,
   deps: ShipmentServiceDeps = {},
 ): Promise<CreateShipmentResponseDto> {
+  const payload = createShipmentSchema.parse(rawPayload);
   const idempotencyKey = rawIdempotencyKey.trim();
   if (!idempotencyKey) {
     throw new ShipmentError(400, 'MISSING_IDEMPOTENCY_KEY', 'Idempotency-Key header is required');
@@ -297,9 +326,20 @@ export async function createShipmentBooking(
       codAmountInr: payload.codAmountInr ?? 0,
       shipmentType: payload.shipmentType,
       userRole: dbUser.role,
+      pieceCount: payload.pieceCount,
+      isFragile: payload.isFragile,
+      isCritical: payload.isCritical,
+      isOdaPincode: payload.isOdaPincode,
+      deliveryVerificationMode: payload.deliveryVerificationMode,
+      insuranceOpted: payload.insuranceOpted,
       registry: deps.registry,
     });
   } catch (err) {
+    if (err instanceof CarrierCapabilityRejectedError) {
+      throw new ShipmentError(400, err.code, err.message, {
+        missingCapabilities: err.missingCapabilities as CarrierCapabilityGapDto[],
+      });
+    }
     throw new ShipmentError(
       400,
       'CARRIER_UNAVAILABLE',
@@ -384,6 +424,21 @@ export async function createShipmentBooking(
         canonicalStatus: 'BOOKED',
         idempotencyKey,
         bookingChannel: deps.bookingChannel ?? 'PORTAL',
+        pieceCount: payload.pieceCount,
+        isFragile: payload.isFragile,
+        isCritical: payload.isCritical,
+        isOdaPincode: payload.isOdaPincode,
+        deliveryVerificationMode: payload.deliveryVerificationMode,
+        specialHandlingNotes: payload.specialHandlingNotes ?? null,
+        tamperEvidentSealNo: payload.tamperEvidentSealNo ?? null,
+        insuranceOpted: payload.insuranceOpted,
+        insuredValueInr: pricing.insuredValueInr.toFixed(2),
+        insuranceFeeInr: pricing.insuranceFeeInr.toFixed(2),
+        fuelSurchargeInr: pricing.fuelSurchargeInr.toFixed(2),
+        docketFeeInr: pricing.docketFeeInr.toFixed(2),
+        odaFeeInr: pricing.odaFeeInr.toFixed(2),
+        oversizeFeeInr: pricing.oversizeFeeInr.toFixed(2),
+        handlingSecurityFeeInr: pricing.handlingSecurityFeeInr.toFixed(2),
       },
       include: { carrier: { select: { code: true, name: true } } },
     });
@@ -493,6 +548,14 @@ export async function createShipmentBooking(
       routingCode: creation.routingCode ?? null,
       origin: payload.origin,
       destination: payload.destination,
+      pieceCount: payload.pieceCount,
+      isFragile: payload.isFragile,
+      isCritical: payload.isCritical,
+      isOdaPincode: payload.isOdaPincode,
+      deliveryVerificationMode: payload.deliveryVerificationMode,
+      specialHandlingNotes: payload.specialHandlingNotes ?? null,
+      tamperEvidentSealNo: payload.tamperEvidentSealNo ?? null,
+      insuranceOpted: payload.insuranceOpted,
     },
     storage,
   );
@@ -709,6 +772,7 @@ export async function getShipmentLabelPdfForActor(
       awbNumber: true,
       orderNumber: true,
       labelUrl: true,
+      canonicalStatus: true,
       bookingChannel: true,
     },
   });
@@ -719,10 +783,18 @@ export async function getShipmentLabelPdfForActor(
 
   const canAccess =
     actor.role === 'SUPER_ADMIN' ||
-    (actor.role === 'HUB_OPERATOR' && shipment.bookingChannel === 'HUB_COUNTER') ||
+    actor.role === 'HUB_OPERATOR' ||
     shipment.userId === actor.userId;
   if (!canAccess) {
     throw new ShipmentError(403, 'FORBIDDEN', 'You do not have permission to access this label');
+  }
+
+  if (shipment.canonicalStatus === 'CANCELLED') {
+    throw new ShipmentError(
+      409,
+      'SHIPMENT_CANCELLED',
+      'Cannot access or print label for a cancelled shipment',
+    );
   }
 
   if (!shipment.labelUrl) {

@@ -92,6 +92,13 @@ export type BookingChannel = (typeof BOOKING_CHANNELS)[number];
 export const COUNTER_PAYMENT_MODES = ['CASH', 'UPI', 'CARD'] as const;
 export type CounterPaymentMode = (typeof COUNTER_PAYMENT_MODES)[number];
 
+export const DELIVERY_VERIFICATION_MODES = [
+  'STANDARD',
+  'OTP_VERIFIED',
+  'SIGNATURE_PHOTO_POD',
+] as const;
+export type DeliveryVerificationMode = (typeof DELIVERY_VERIFICATION_MODES)[number];
+
 /** Smart routing tags per SRS FR-RATE-06 */
 export const RATE_SMART_TAGS = ['CHEAPEST', 'FASTEST', 'RECOMMENDED'] as const;
 export type RateSmartTag = (typeof RATE_SMART_TAGS)[number];
@@ -116,6 +123,26 @@ export interface RateCompareRequestDto {
   declaredValueInr: number;
   codAmountInr?: number;
   shipmentType: ShipmentType;
+  pieceCount?: number;
+  isFragile?: boolean;
+  isCritical?: boolean;
+  isOdaPincode?: boolean;
+  deliveryVerificationMode?: DeliveryVerificationMode;
+  insuranceOpted?: boolean;
+}
+
+export interface CarrierCapabilityGapDto {
+  code: string;
+  label: string;
+  detail: string;
+}
+
+export interface IneligibleCarrierDto {
+  carrierId: string;
+  carrierCode: string;
+  carrierName: string;
+  segment: CarrierSegment;
+  missingCapabilities: CarrierCapabilityGapDto[];
 }
 
 export interface RateComparisonOptionDto {
@@ -131,6 +158,20 @@ export interface RateComparisonOptionDto {
   chargeableWeightKg: number;
   baseFreightInr: number;
   fuelSurchargeInr: number;
+  docketFeeInr?: number;
+  odaFeeInr?: number;
+  oversizeFeeInr?: number;
+  handlingSecurityFeeInr?: number;
+  insuranceFeeInr?: number;
+  insuredValueInr?: number;
+  liabilityCapInr?: number;
+  effectiveCoverageCapInr?: number;
+  insuranceAvailable?: boolean;
+  supportsFragile?: boolean;
+  supportsCriticalCargo?: boolean;
+  supportsOtpPod?: boolean;
+  supportsSignaturePhotoPod?: boolean;
+  supportsMultiPiece?: boolean;
   carrierCostInr: number;
   codFeeInr: number;
   hubHandlingFeeInr: number;
@@ -147,6 +188,8 @@ export interface RateComparisonOptionDto {
   recommendedScore: number;
 }
 
+export type RateQuoteOptionDto = RateComparisonOptionDto;
+
 export interface RateComparisonFailureDto {
   carrierCode: string;
   carrierName: string;
@@ -159,9 +202,14 @@ export interface RateCompareResponseDto {
   destinationPincode: string;
   zone: RateZone;
   options: RateComparisonOptionDto[];
+  ineligibleCarriers?: IneligibleCarrierDto[];
+  eligibleCount?: number;
+  ineligibleCount?: number;
   skippedCarriers: RateComparisonFailureDto[];
   warnings: string[];
 }
+
+export type RateComparisonResponseDto = RateCompareResponseDto;
 
 // ── Milestone 2 DTOs: Wallet & Ledger ──────────────────
 
@@ -256,6 +304,14 @@ export interface CreateShipmentRequestDto {
   origin: AddressInfo;
   destination: AddressInfo;
   paymentConfirmation?: PaymentConfirmationDto;
+  pieceCount?: number;
+  isFragile?: boolean;
+  isCritical?: boolean;
+  isOdaPincode?: boolean;
+  deliveryVerificationMode?: DeliveryVerificationMode;
+  specialHandlingNotes?: string;
+  insuranceOpted?: boolean;
+  tamperEvidentSealNo?: string;
 }
 
 export interface TrackingEventDto {
@@ -304,6 +360,22 @@ export interface ShipmentDto {
   bookedByStaffName: string | null;
   counterPaymentMode: CounterPaymentMode | null;
   counterPaymentRef: string | null;
+  hubBinLocation?: string | null;
+  pieceCount?: number;
+  isFragile?: boolean;
+  isCritical?: boolean;
+  isOdaPincode?: boolean;
+  deliveryVerificationMode?: DeliveryVerificationMode;
+  specialHandlingNotes?: string | null;
+  tamperEvidentSealNo?: string | null;
+  insuranceOpted?: boolean;
+  insuredValueInr?: string;
+  insuranceFeeInr?: string;
+  fuelSurchargeInr?: string;
+  docketFeeInr?: string;
+  odaFeeInr?: string;
+  oversizeFeeInr?: string;
+  handlingSecurityFeeInr?: string;
   createdAt: string;
   updatedAt: string;
   trackingEvents?: TrackingEventDto[];
@@ -423,13 +495,37 @@ export interface HubManifestDto {
   createdAt: string;
 }
 
+export interface PendingHandoverShipmentDto extends ShipmentDto {
+  inwardScannedAt?: string | null;
+}
+
 export interface PendingHandoverGroupDto {
   carrierId: string;
   carrierCode: string;
   carrierName: string;
   parcelCount: number;
   totalWeightKg: string;
-  shipments: ShipmentDto[];
+  shipments: PendingHandoverShipmentDto[];
+}
+
+export interface HubPendingHandoverCarrierSummaryDto {
+  carrierId: string;
+  carrierCode: string;
+  carrierName: string;
+  parcelCount: number;
+  totalWeightKg: string;
+}
+
+export interface HubPendingHandoverResponseDto {
+  groups: PendingHandoverGroupDto[];
+  carrierSummary: HubPendingHandoverCarrierSummaryDto[];
+  pagination?: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+  matchingShipmentIds?: string[];
 }
 
 export interface HubManifestListResponseDto {
@@ -794,6 +890,22 @@ export interface AdminShipmentListItemDto {
   bookedByStaffName: string | null;
   counterPaymentMode: CounterPaymentMode | null;
   counterPaymentRef: string | null;
+  hubBinLocation?: string | null;
+  pieceCount?: number;
+  isFragile?: boolean;
+  isCritical?: boolean;
+  isOdaPincode?: boolean;
+  deliveryVerificationMode?: DeliveryVerificationMode;
+  specialHandlingNotes?: string | null;
+  tamperEvidentSealNo?: string | null;
+  insuranceOpted?: boolean;
+  insuredValueInr?: string;
+  insuranceFeeInr?: string;
+  fuelSurchargeInr?: string;
+  docketFeeInr?: string;
+  odaFeeInr?: string;
+  oversizeFeeInr?: string;
+  handlingSecurityFeeInr?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -885,6 +997,24 @@ export interface AdminShipmentDetailDto {
     carrierCodSettledInr: string | null;
     carrierCodSettledAt: string | null;
     carrierCodRef: string | null;
+    fuelSurchargeInr?: string;
+    docketFeeInr?: string;
+    odaFeeInr?: string;
+    oversizeFeeInr?: string;
+    handlingSecurityFeeInr?: string;
+    insuranceFeeInr?: string;
+    insuredValueInr?: string;
+  };
+  handling?: {
+    hubBinLocation: string | null;
+    pieceCount: number;
+    isFragile: boolean;
+    isCritical: boolean;
+    isOdaPincode: boolean;
+    deliveryVerificationMode: DeliveryVerificationMode;
+    specialHandlingNotes: string | null;
+    tamperEvidentSealNo: string | null;
+    insuranceOpted: boolean;
   };
   gstInvoice: {
     id: string;
@@ -946,6 +1076,14 @@ export interface WalkInCounterBookingRequestDto {
   receiver: AddressInfo;
   counterPaymentMode: CounterPaymentMode;
   counterPaymentRef?: string;
+  pieceCount?: number;
+  isFragile?: boolean;
+  isCritical?: boolean;
+  isOdaPincode?: boolean;
+  deliveryVerificationMode?: DeliveryVerificationMode;
+  specialHandlingNotes?: string;
+  tamperEvidentSealNo?: string;
+  insuranceOpted?: boolean;
 }
 
 export interface WalkInCounterBookingResponseDto {
@@ -974,4 +1112,139 @@ export interface HubCounterBookingsResponseDto {
     total: number;
     totalPages: number;
   };
+}
+
+// ── Slice 8A: Hub Operational-Only DTOs (Zero Financials) ─
+
+export interface HubPendingInwardItemDto {
+  id: string;
+  orderNumber: string;
+  awbNumber: string | null;
+  carrierId: string;
+  carrierCode: string;
+  carrierName: string;
+  serviceType: ServiceType;
+  fulfillmentMode: FulfillmentMode;
+  canonicalStatus: CanonicalStatus;
+  paymentMode: PaymentMode;
+  senderName: string;
+  senderPhone: string;
+  originCity: string;
+  originPincode: string;
+  receiverName: string;
+  receiverPhone: string;
+  destCity: string;
+  destState: string;
+  destPincode: string;
+  declaredWeightKg: string;
+  chargeableWeightKg: string;
+  dimensionsCm: DimensionsCm | null;
+  pieceCount: number;
+  isFragile: boolean;
+  isCritical: boolean;
+  isOdaPincode: boolean;
+  deliveryVerificationMode: DeliveryVerificationMode;
+  specialHandlingNotes: string | null;
+  insuranceOpted: boolean;
+  hubBinLocation: string | null;
+  bookingChannel: BookingChannel;
+  createdAt: string;
+}
+
+export interface HubPendingInwardResponseDto {
+  items: HubPendingInwardItemDto[];
+  total: number;
+}
+
+export interface HubParcelSearchItemDto {
+  id: string;
+  orderNumber: string;
+  awbNumber: string | null;
+  carrierId: string;
+  carrierCode: string;
+  carrierName: string;
+  serviceType: ServiceType;
+  fulfillmentMode: FulfillmentMode;
+  paymentMode: PaymentMode;
+  canonicalStatus: CanonicalStatus;
+  bookingChannel: BookingChannel;
+  senderName: string;
+  senderPhone: string;
+  originCity: string;
+  originPincode: string;
+  receiverName: string;
+  receiverPhone: string;
+  destCity: string;
+  destState: string;
+  destPincode: string;
+  declaredWeightKg: string;
+  chargeableWeightKg: string;
+  actualHubWeightKg: string | null;
+  hubBinLocation: string | null;
+  pieceCount: number;
+  isFragile: boolean;
+  isCritical: boolean;
+  isOdaPincode: boolean;
+  deliveryVerificationMode: DeliveryVerificationMode;
+  tamperEvidentSealNo: string | null;
+  insuranceOpted: boolean;
+  manifestCode: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface HubParcelSearchResponseDto {
+  parcels: HubParcelSearchItemDto[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface HubParcelOperationalDetailDto {
+  id: string;
+  orderNumber: string;
+  awbNumber: string | null;
+  direction: ShipmentDirection;
+  serviceType: ServiceType;
+  fulfillmentMode: FulfillmentMode;
+  paymentMode: PaymentMode;
+  canonicalStatus: CanonicalStatus;
+  bookingChannel: BookingChannel;
+  routingCode: string | null;
+  passThroughEdd: string | null;
+  ewayBillNo: string | null;
+  labelUrl: string | null;
+  carrier: {
+    id: string;
+    code: string;
+    name: string;
+  };
+  origin: AddressInfo;
+  destination: AddressInfo;
+  declaredWeightKg: string;
+  chargeableWeightKg: string;
+  actualHubWeightKg: string | null;
+  dimensionsCm: DimensionsCm | null;
+  hubBinLocation: string | null;
+  pieceCount: number;
+  isFragile: boolean;
+  isCritical: boolean;
+  isOdaPincode: boolean;
+  deliveryVerificationMode: DeliveryVerificationMode;
+  specialHandlingNotes: string | null;
+  tamperEvidentSealNo: string | null;
+  insuranceOpted: boolean;
+  manifest: {
+    id: string;
+    manifestCode: string;
+    pickupToken: string | null;
+    handedOverAt: string | null;
+    createdAt: string;
+  } | null;
+  trackingEvents: TrackingEventDto[];
+  createdAt: string;
+  updatedAt: string;
 }

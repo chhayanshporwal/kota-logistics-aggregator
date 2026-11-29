@@ -222,4 +222,37 @@ describe('Admin Carriers Console', () => {
     expect(within(dialog).getByText('zone')).toBeInTheDocument();
     expect(within(dialog).getByText('Invalid enum value')).toBeInTheDocument();
   });
+
+  it('edits capabilities, surcharges, and FOV insurance fields in CarrierConfigModal', async () => {
+    const carrier = makeCarrier({ isPresetDefault: false });
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify({ carriers: [carrier] }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ carrier }), { status: 200 }));
+
+    const user = userEvent.setup();
+    render(<AdminCarriersPage />);
+
+    await screen.findAllByText('DTDC');
+    await user.click(screen.getByLabelText('Edit config for DTDC'));
+    const dialog = await screen.findByRole('dialog');
+
+    expect(within(dialog).getByText(/Capabilities & Weight Limit/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Surcharges & Security Fees/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Carrier Insurance \(FOV\)/i)).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('switch', { name: 'Supports Critical Cargo' }));
+    const docketInput = within(dialog).getByLabelText('Docket Fee (₹)');
+    await user.clear(docketInput);
+    await user.type(docketInput, '35');
+    await user.click(within(dialog).getByRole('switch', { name: 'FOV Insurance Available' }));
+
+    await user.click(within(dialog).getByRole('button', { name: 'Save Contract Terms' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+    const sentBody = JSON.parse(fetchMock.mock.calls[1][1]?.body as string);
+    expect(sentBody.supportsCriticalCargo).toBe(true);
+    expect(sentBody.docketFeeInr).toBe(35);
+    expect(sentBody.insuranceAvailable).toBe(true);
+  });
 });

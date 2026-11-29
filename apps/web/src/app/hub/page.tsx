@@ -3,17 +3,18 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ClipboardList, Lock, RotateCcw, ScanBarcode, Store } from 'lucide-react';
+import { ClipboardList, Lock, RotateCcw, ScanBarcode, Search, Store } from 'lucide-react';
 import { clearAuthSession, getAccessToken, getStoredUser, type AuthUser } from '@/lib/api';
 import { AdminHeader } from '@/components/admin/carriers/AdminHeader';
 import { HubHeader } from '@/components/hub/HubHeader';
+import { HubParcelLookupTab } from '@/components/hub/HubParcelLookupTab';
 import { InwardScanTab } from '@/components/hub/InwardScanTab';
 import { ManifestsTab } from '@/components/hub/ManifestsTab';
 import { RtoInwardTab } from '@/components/hub/RtoInwardTab';
 import { WalkInCounterTab } from '@/components/hub/WalkInCounterTab';
 import { Skeleton } from '@/components/ui/Skeleton';
 
-type HubTabKey = 'inward' | 'counter' | 'manifests' | 'rto';
+type HubTabKey = 'inward' | 'counter' | 'manifests' | 'rto' | 'lookup';
 
 export default function HubPage() {
   const router = useRouter();
@@ -78,6 +79,7 @@ export default function HubPage() {
     { key: 'counter', label: 'Walk-In Counter', icon: Store },
     { key: 'manifests', label: 'Manifests', icon: ClipboardList },
     { key: 'rto', label: 'RTO & Returns', icon: RotateCcw },
+    { key: 'lookup', label: 'Parcel Lookup', icon: Search },
   ];
 
   return (
@@ -120,7 +122,7 @@ export default function HubPage() {
 
         {activeTab === 'inward' && (
           <div role="tabpanel" aria-labelledby="hub-tab-inward">
-            <InwardScanTab />
+            <InwardScanTab onNavigateToManifests={() => setActiveTab('manifests')} />
           </div>
         )}
 
@@ -139,6 +141,12 @@ export default function HubPage() {
         {activeTab === 'rto' && (
           <div role="tabpanel" aria-labelledby="hub-tab-rto">
             <RtoInwardTab />
+          </div>
+        )}
+
+        {activeTab === 'lookup' && (
+          <div role="tabpanel" aria-labelledby="hub-tab-lookup">
+            <HubParcelLookupTab />
           </div>
         )}
       </main>

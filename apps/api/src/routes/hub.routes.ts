@@ -2,7 +2,18 @@ import { Router, type Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../db/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
-import { HubError, inwardScanSchema, scanParcelInward } from '../services/hub.service';
+import {
+  getHubParcelOperationalDetail,
+  HubError,
+  hubParcelsQuerySchema,
+  hubPendingInwardQuerySchema,
+  inwardScanSchema,
+  listHubParcels,
+  listHubPendingInward,
+  scanParcelInward,
+  updateHubBinSchema,
+  updateHubShipmentBin,
+} from '../services/hub.service';
 import {
   cancelCounterBookingSchema,
   cancelHubCounterBooking,
@@ -18,6 +29,7 @@ import {
   listHubManifests,
   listManifestsQuerySchema,
   listPendingHandoverParcels,
+  pendingHandoverQuerySchema,
 } from '../services/manifest.service';
 import {
   externalReturnSchema,
@@ -35,7 +47,18 @@ const uuidSchema = z.string().uuid('Invalid manifest ID');
 
 function handleHubError(res: Response, err: unknown): boolean {
   if (err instanceof HubError || err instanceof WalletError) {
-    res.status(err.statusCode).json({ error: err.message, code: err.code });
+    const body: Record<string, unknown> = { error: err.message, code: err.code };
+    if (err instanceof HubError && err.details !== undefined) {
+      body.details = err.details;
+      if (
+        err.details &&
+        typeof err.details === 'object' &&
+        'missingCapabilities' in err.details
+      ) {
+        body.missingCapabilities = (err.details as { missingCapabilities: unknown }).missingCapabilities;
+      }
+    }
+    res.status(err.statusCode).json(body);
     return true;
   }
   if (err instanceof StorageObjectNotFoundError) {
@@ -154,10 +177,89 @@ router.post(
 );
 
 router.get(
+  '/pending-inward',
+  wrap(async (req, res) => {
+    const parsed = hubPendingInwardQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+      return;
+    }
+    const result = await listHubPendingInward(parsed.data);
+    res.json(result);
+  }),
+);
+
+router.patch(
+  '/shipments/:id/bin',
+  wrap(async (req, res) => {
+    const idCheck = z.string().uuid('Invalid shipment ID').safeParse(req.params.id);
+    if (!idCheck.success) {
+      res.status(400).json({ error: 'Invalid shipment ID' });
+      return;
+    }
+
+    const parsed = updateHubBinSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+      return;
+    }
+
+    try {
+      const result = await updateHubShipmentBin(
+        { userId: req.user!.userId, role: req.user!.role, ipAddress: req.ip },
+        idCheck.data,
+        parsed.data,
+      );
+      res.json(result);
+    } catch (err) {
+      if (handleHubError(res, err)) return;
+      throw err;
+    }
+  }),
+);
+
+router.get(
+  '/parcels',
+  wrap(async (req, res) => {
+    const parsed = hubParcelsQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+      return;
+    }
+    const result = await listHubParcels(parsed.data);
+    res.json(result);
+  }),
+);
+
+router.get(
+  '/parcels/:id',
+  wrap(async (req, res) => {
+    const idCheck = z.string().uuid('Invalid shipment ID').safeParse(req.params.id);
+    if (!idCheck.success) {
+      res.status(400).json({ error: 'Invalid shipment ID' });
+      return;
+    }
+
+    try {
+      const result = await getHubParcelOperationalDetail(idCheck.data);
+      res.json(result);
+    } catch (err) {
+      if (handleHubError(res, err)) return;
+      throw err;
+    }
+  }),
+);
+
+router.get(
   '/pending-handover',
-  wrap(async (_req, res) => {
-    const groups = await listPendingHandoverParcels();
-    res.json({ groups });
+  wrap(async (req, res) => {
+    const parsed = pendingHandoverQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Validation failed', details: parsed.error.flatten() });
+      return;
+    }
+    const result = await listPendingHandoverParcels(parsed.data);
+    res.json(result);
   }),
 );
 

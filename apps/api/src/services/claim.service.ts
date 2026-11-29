@@ -129,6 +129,8 @@ interface LockedShipmentForClaim {
   user_id: string;
   carrier_id: string;
   declared_value: Prisma.Decimal;
+  insurance_opted: boolean;
+  insured_value_inr: Prisma.Decimal;
   canonical_status: string;
   updated_at: Date;
 }
@@ -196,7 +198,8 @@ export async function submitShipmentClaim(
     }
 
     const lockedShipments = await tx.$queryRaw<LockedShipmentForClaim[]>`
-      SELECT id, order_number, awb_number, user_id, carrier_id, declared_value, canonical_status, updated_at
+      SELECT id, order_number, awb_number, user_id, carrier_id, declared_value,
+             insurance_opted, insured_value_inr, canonical_status, updated_at
       FROM shipments
       WHERE id = ${payload.shipmentId}::uuid
       FOR UPDATE
@@ -254,8 +257,11 @@ export async function submitShipmentClaim(
     }
 
     const declaredValuePaise = toPaise(ship.declared_value);
-    const liabilityCapPaise = toPaise(config.liabilityCapInr);
-    const maxClaimablePaise = Math.min(declaredValuePaise, liabilityCapPaise);
+    const insuredValuePaise = toPaise(ship.insured_value_inr);
+    const effectiveCoverageCapPaise = ship.insurance_opted
+      ? insuredValuePaise
+      : toPaise(config.liabilityCapInr);
+    const maxClaimablePaise = Math.min(declaredValuePaise, effectiveCoverageCapPaise);
     const claimedAmountPaise =
       payload.claimedAmountInr !== undefined
         ? toPaise(payload.claimedAmountInr)
@@ -281,7 +287,7 @@ export async function submitShipmentClaim(
         evidenceUrlsJson: payload.evidenceUrls ?? [],
         declaredValueInr: fromPaise(declaredValuePaise),
         claimedAmountInr: fromPaise(claimedAmountPaise),
-        liabilityCapInr: fromPaise(liabilityCapPaise),
+        liabilityCapInr: fromPaise(effectiveCoverageCapPaise),
         status: 'SUBMITTED',
         idempotencyKey: key,
       },
@@ -303,7 +309,7 @@ export async function submitShipmentClaim(
           shipmentId: ship.id,
           reason: payload.reason,
           claimedAmountInr: fromPaise(claimedAmountPaise),
-          liabilityCapInr: fromPaise(liabilityCapPaise),
+          liabilityCapInr: fromPaise(effectiveCoverageCapPaise),
         },
         ipAddress: actor.ipAddress ?? null,
       },
@@ -314,7 +320,7 @@ export async function submitShipmentClaim(
         targetRole: 'SUPER_ADMIN',
         type: 'CLAIM_UPDATE',
         title: `New Insurance Claim — ${claimNumber}`,
-        message: `${payload.reason} claim filed for ${ship.awb_number ?? ship.order_number} (₹${fromPaise(claimedAmountPaise)} claimed, cap ₹${fromPaise(liabilityCapPaise)}).`,
+        message: `${payload.reason} claim filed for ${ship.awb_number ?? ship.order_number} (₹${fromPaise(claimedAmountPaise)} claimed, cap ₹${fromPaise(effectiveCoverageCapPaise)}).`,
         referenceId: claimNumber,
       },
     });

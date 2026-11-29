@@ -17,6 +17,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type {
+  DeliveryVerificationMode,
   PaymentMode,
   RateCompareRequestDto,
   RateCompareResponseDto,
@@ -26,6 +27,13 @@ import type {
   ShipmentType,
 } from '@mca/shared';
 import { ApiError, compareRates } from '@/lib/api';
+import {
+  DEFAULT_SHIPMENT_REQUIREMENTS,
+  getRateExtraSurchargesTotal,
+  IneligibleCarriersSeparator,
+  ShipmentRequirementsControls,
+  type ShipmentRequirementsState,
+} from './RateCapabilitiesShared';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -43,6 +51,13 @@ export interface RateQuerySnapshot {
   declaredValueInr: number;
   codAmountInr?: number;
   shipmentType: ShipmentType;
+  pieceCount?: number;
+  isFragile?: boolean;
+  isCritical?: boolean;
+  isOdaPincode?: boolean;
+  deliveryVerificationMode?: DeliveryVerificationMode;
+  specialHandlingNotes?: string;
+  insuranceOpted?: boolean;
 }
 
 export interface RateCalculatorTabProps {
@@ -93,6 +108,9 @@ export function RateCalculatorTab({
   const [declaredValueInr, setDeclaredValueInr] = useState('1500');
   const [codAmountInr, setCodAmountInr] = useState('1500');
   const [shipmentType, setShipmentType] = useState<ShipmentType>('PARCEL');
+  const [requirements, setRequirements] = useState<ShipmentRequirementsState>(
+    DEFAULT_SHIPMENT_REQUIREMENTS,
+  );
 
   const [formError, setFormError] = useState<string | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
@@ -179,6 +197,7 @@ export function RateCalculatorTab({
       return;
     }
 
+    const pieces = Math.max(1, Math.floor(Number(requirements.pieceCount) || 1));
     const payload: RateCompareRequestDto = {
       originPincode: origin,
       destinationPincode: dest,
@@ -186,6 +205,12 @@ export function RateCalculatorTab({
       paymentMode,
       declaredValueInr: declared,
       shipmentType,
+      pieceCount: pieces,
+      isFragile: requirements.isFragile,
+      isCritical: requirements.isCritical,
+      isOdaPincode: requirements.isOdaPincode,
+      deliveryVerificationMode: requirements.deliveryVerificationMode,
+      insuranceOpted: requirements.insuranceOpted,
     };
 
     if (filledDims === 3) {
@@ -225,6 +250,13 @@ export function RateCalculatorTab({
         declaredValueInr: declared,
         codAmountInr: payload.codAmountInr,
         shipmentType,
+        pieceCount: pieces,
+        isFragile: requirements.isFragile,
+        isCritical: requirements.isCritical,
+        isOdaPincode: requirements.isOdaPincode,
+        deliveryVerificationMode: requirements.deliveryVerificationMode,
+        specialHandlingNotes: requirements.specialHandlingNotes.trim() || undefined,
+        insuranceOpted: requirements.insuranceOpted,
       });
     } catch (err) {
       setApiError(err instanceof ApiError ? err.message : 'Unable to fetch carrier rates.');
@@ -423,6 +455,12 @@ export function RateCalculatorTab({
             </div>
           )}
 
+          <ShipmentRequirementsControls
+            idPrefix="rate"
+            value={requirements}
+            onChange={setRequirements}
+          />
+
           <div className="flex items-end sm:col-span-2 lg:col-span-4">
             <Button type="submit" disabled={isLoading} className="w-full sm:w-auto">
               <Calculator className="h-4 w-4" aria-hidden="true" />
@@ -611,38 +649,53 @@ export function RateCalculatorTab({
                       </div>
                     </div>
 
-                    {opt.tags.length > 0 && (
-                      <div className="mt-2.5 flex flex-wrap gap-1.5">
-                        {opt.tags.map((tag) => renderSmartTagBadge(tag))}
-                      </div>
-                    )}
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      {opt.tags.map((tag) => renderSmartTagBadge(tag))}
+                      {opt.effectiveCoverageCapInr !== undefined && (
+                        <Badge variant={opt.insuranceFeeInr && opt.insuranceFeeInr > 0 ? 'success' : 'outline'}>
+                          {opt.insuranceFeeInr && opt.insuranceFeeInr > 0
+                            ? `FOV Insured up to ₹${opt.effectiveCoverageCapInr.toLocaleString('en-IN')}`
+                            : `Carrier Cap ₹${opt.effectiveCoverageCapInr.toLocaleString('en-IN')}`}
+                        </Badge>
+                      )}
+                    </div>
 
                     <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 border-t border-border pt-3 text-xs sm:grid-cols-3">
                       <div>
-                        <dt className="text-muted-foreground">Chg. Weight</dt>
-                        <dd className="font-medium text-foreground">{opt.chargeableWeightKg} kg</dd>
-                      </div>
-                      <div>
                         <dt className="text-muted-foreground">Base + Fuel</dt>
-                        <dd className="font-medium text-foreground">₹{opt.carrierCostInr.toFixed(2)}</dd>
-                      </div>
-                      <div>
-                        <dt className="text-muted-foreground">Markup + Hub</dt>
                         <dd className="font-medium text-foreground">
-                          ₹{(opt.platformMarkupInr + opt.hubHandlingFeeInr).toFixed(2)}
+                          ₹{(opt.baseFreightInr + opt.fuelSurchargeInr).toFixed(2)}
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-muted-foreground">COD Fee</dt>
-                        <dd className="font-medium text-foreground">₹{opt.codFeeInr.toFixed(2)}</dd>
+                        <dt className="text-muted-foreground">Docket/ODA/Oversize</dt>
+                        <dd className="font-medium text-foreground">
+                          ₹{getRateExtraSurchargesTotal(opt).toFixed(2)}
+                        </dd>
                       </div>
                       <div>
-                        <dt className="text-muted-foreground">GST ({opt.gstRatePct}%)</dt>
+                        <dt className="text-muted-foreground">Handling/Security</dt>
+                        <dd className="font-medium text-foreground">
+                          ₹{(opt.handlingSecurityFeeInr ?? 0).toFixed(2)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted-foreground">Carrier Insurance (FOV)</dt>
+                        <dd className="font-medium text-foreground">
+                          ₹{(opt.insuranceFeeInr ?? 0).toFixed(2)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted-foreground">Markup + Hub / COD</dt>
+                        <dd className="font-medium text-foreground">
+                          ₹{(opt.platformMarkupInr + opt.hubHandlingFeeInr + opt.codFeeInr).toFixed(2)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted-foreground">
+                          GST ({opt.gstRatePct}%) • {opt.chargeableWeightKg} kg
+                        </dt>
                         <dd className="font-medium text-foreground">₹{opt.gstInr.toFixed(2)}</dd>
-                      </div>
-                      <div>
-                        <dt className="text-muted-foreground">Zone</dt>
-                        <dd className="font-medium text-foreground">{opt.zone}</dd>
                       </div>
                     </dl>
                   </div>
@@ -674,6 +727,10 @@ export function RateCalculatorTab({
                 </div>
               )}
             </>
+          )}
+
+          {(result.ineligibleCarriers ?? []).length > 0 && (
+            <IneligibleCarriersSeparator ineligibleCarriers={result.ineligibleCarriers!} />
           )}
         </section>
       )}

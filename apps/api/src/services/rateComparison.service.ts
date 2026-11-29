@@ -1,11 +1,20 @@
-import type { Carrier, CarrierConfig, RateCard, UserRole } from '@prisma/client';
+import type {
+  Carrier,
+  CarrierConfig,
+  DeliveryVerificationMode,
+  RateCard,
+  UserRole,
+} from '@prisma/client';
 import {
+  DELIVERY_VERIFICATION_MODES,
   PAYMENT_MODES,
   SHIPMENT_TYPES,
+  type CarrierCapabilityGapDto,
   type CarrierQuote,
   type CarrierWeightRules,
   type DimensionsCm,
   type ICarrierAdapter,
+  type IneligibleCarrierDto,
   type PaymentMode,
   type RateCompareResponseDto,
   type RateComparisonFailureDto,
@@ -23,6 +32,11 @@ import {
 } from '../carriers/rateCard.service';
 import { env } from '../config/env';
 import { prisma } from '../db/prisma';
+import { getCacheRedisClient } from '../queues/redis';
+
+const CARRIER_CONFIG_CACHE_KEY = 'mca:carriers:active:v1';
+const CARRIER_CONFIG_CACHE_TTL_SEC = 600;
+const RAW_RATE_CACHE_TTL_SEC = 300;
 
 const PINCODE_REGEX = /^\d{6}$/;
 const DEFAULT_CARRIER_TIMEOUT_MS = 3000;
@@ -65,6 +79,12 @@ export const rateCompareSchema = z
       .max(100_000_000)
       .optional(),
     shipmentType: z.enum(SHIPMENT_TYPES),
+    pieceCount: z.coerce.number().int().min(1).max(500).default(1),
+    isFragile: z.boolean().default(false),
+    isCritical: z.boolean().default(false),
+    isOdaPincode: z.boolean().default(false),
+    deliveryVerificationMode: z.enum(DELIVERY_VERIFICATION_MODES).default('STANDARD'),
+    insuranceOpted: z.boolean().default(false),
   })
   .refine(
     (d) => {
@@ -87,6 +107,14 @@ export interface DynamicPriceBreakdown {
   pricingTier: 'RETAIL' | 'VENDOR';
   baseFreightInr: number;
   fuelSurchargeInr: number;
+  docketFeeInr: number;
+  odaFeeInr: number;
+  oversizeFeeInr: number;
+  handlingSecurityFeeInr: number;
+  insuranceFeeInr: number;
+  insuredValueInr: number;
+  liabilityCapInr: number;
+  effectiveCoverageCapInr: number;
   carrierCostInr: number;
   codFeeInr: number;
   hubHandlingFeeInr: number;
@@ -95,6 +123,119 @@ export interface DynamicPriceBreakdown {
   gstRatePct: number;
   gstInr: number;
   finalPriceInr: number;
+}
+
+export interface CapabilityCheckRequest {
+  weightKg: number;
+  lengthCm?: number;
+  widthCm?: number;
+  heightCm?: number;
+  declaredValueInr: number;
+  pieceCount?: number;
+  isFragile?: boolean;
+  isCritical?: boolean;
+  isOdaPincode?: boolean;
+  deliveryVerificationMode?: DeliveryVerificationMode;
+  insuranceOpted?: boolean;
+}
+
+/**
+ * Evaluates carrier capability flags and operational limits in-memory BEFORE
+ * invoking any carrier adapter or network call.
+ */
+export function evaluateCarrierCapabilities(
+  config: CarrierConfig,
+  req: CapabilityCheckRequest,
+): CarrierCapabilityGapDto[] {
+  const gaps: CarrierCapabilityGapDto[] = [];
+
+  if (req.isFragile && !config.supportsFragile) {
+    gaps.push({
+      code: 'FRAGILE_UNSUPPORTED',
+      label: 'No Fragile Handling',
+      detail: 'Carrier does not support fragile handling',
+    });
+  }
+
+  if (req.isCritical && !config.supportsCriticalCargo) {
+    gaps.push({
+      code: 'CRITICAL_UNSUPPORTED',
+      label: 'No Critical / High-Security',
+      detail: 'Carrier does not support critical or high-security shipments',
+    });
+  }
+
+  if (req.deliveryVerificationMode === 'OTP_VERIFIED' && !config.supportsOtpPod) {
+    gaps.push({
+      code: 'OTP_POD_UNSUPPORTED',
+      label: 'No OTP on Delivery',
+      detail: 'Carrier does not support OTP-verified delivery',
+    });
+  }
+
+  if (req.deliveryVerificationMode === 'SIGNATURE_PHOTO_POD' && !config.supportsSignaturePhotoPod) {
+    gaps.push({
+      code: 'SIGNATURE_PHOTO_POD_UNSUPPORTED',
+      label: 'No Signature + Photo POD',
+      detail: 'Carrier does not support signature/photo POD',
+    });
+  }
+
+  if ((req.pieceCount ?? 1) > 1 && !config.supportsMultiPiece) {
+    gaps.push({
+      code: 'MULTI_PIECE_UNSUPPORTED',
+      label: 'No Multi-Piece',
+      detail: 'Carrier supports single-piece parcels only',
+    });
+  }
+
+  if (req.isOdaPincode && !config.supportsOda) {
+    gaps.push({
+      code: 'ODA_UNSUPPORTED',
+      label: 'No ODA Serviceability',
+      detail: 'Carrier does not cover Out-of-Delivery-Area (ODA) pincodes',
+    });
+  }
+
+  const maxSideCm = Math.max(req.lengthCm ?? 0, req.widthCm ?? 0, req.heightCm ?? 0);
+  const oversizeThresholdCm = config.oversizeThresholdCm ?? 120;
+  if (maxSideCm > oversizeThresholdCm && !config.supportsOversize) {
+    gaps.push({
+      code: 'OVERSIZE_UNSUPPORTED',
+      label: 'Exceeds Dimension Limit',
+      detail: `Longest side (${maxSideCm} cm) exceeds ${oversizeThresholdCm} cm cap`,
+    });
+  }
+
+  if (config.maxWeightKg !== null && config.maxWeightKg !== undefined) {
+    const maxW = Number(config.maxWeightKg);
+    if (req.weightKg > maxW) {
+      gaps.push({
+        code: 'MAX_WEIGHT_EXCEEDED',
+        label: `Max Weight ${maxW} kg`,
+        detail: `Weight (${req.weightKg} kg) exceeds carrier limit (${maxW} kg)`,
+      });
+    }
+  }
+
+  if (req.insuranceOpted) {
+    if (!config.insuranceAvailable) {
+      gaps.push({
+        code: 'INSURANCE_UNAVAILABLE',
+        label: 'No Carrier Insurance (FOV)',
+        detail: 'Carrier does not offer optional FOV freight insurance',
+      });
+    } else if (req.declaredValueInr > Number(config.maxInsuredValueInr)) {
+      const cap = Number(config.maxInsuredValueInr);
+      gaps.push({
+        code: 'INSURANCE_LIMIT_EXCEEDED',
+        label: `FOV Cap ₹${cap.toLocaleString('en-IN')}`,
+        detail: `Declared value (₹${req.declaredValueInr}) exceeds max FOV insured cap (₹${cap})`,
+      });
+    }
+  }
+
+  return gaps;
 }
 
 /**
@@ -109,14 +250,62 @@ export function computeDynamicCarrierPricing(
     paymentMode: PaymentMode;
     codAmountInr: number;
     gstRatePct?: number;
+    declaredValueInr?: number;
+    dimensionsCm?: DimensionsCm;
+    isFragile?: boolean;
+    isCritical?: boolean;
+    isOdaPincode?: boolean;
+    deliveryVerificationMode?: DeliveryVerificationMode;
+    insuranceOpted?: boolean;
   },
 ): DynamicPriceBreakdown {
   const pricingTier = params.userRole === 'VENDOR' ? 'VENDOR' : 'RETAIL';
   const gstRatePct = params.gstRatePct ?? env.gstRatePct;
 
   const baseFreightPaise = Math.round(quote.baseFreightInr * 100);
-  const fuelSurchargePaise = Math.round(quote.fuelSurchargeInr * 100);
-  const carrierCostPaise = baseFreightPaise + fuelSurchargePaise;
+  const configFuelPct = Number(config.fuelSurchargePct ?? 0);
+  const fuelSurchargePaise =
+    configFuelPct > 0
+      ? Math.round((baseFreightPaise * Math.round(configFuelPct * 100)) / 10000)
+      : Math.round(quote.fuelSurchargeInr * 100);
+
+  const docketFeePaise = Math.round(Number(config.docketFeeInr ?? 0) * 100);
+  const odaFeePaise = params.isOdaPincode
+    ? Math.round(Number(config.odaSurchargeInr ?? 0) * 100)
+    : 0;
+
+  const maxSideCm = params.dimensionsCm
+    ? Math.max(params.dimensionsCm.length, params.dimensionsCm.width, params.dimensionsCm.height)
+    : 0;
+  const oversizeThresholdCm = config.oversizeThresholdCm ?? 120;
+  const oversizeFeePaise =
+    maxSideCm > oversizeThresholdCm ? Math.round(Number(config.oversizeFeeInr ?? 0) * 100) : 0;
+
+  const fragileFeePaise = params.isFragile
+    ? Math.round(Number(config.fragileHandlingFeeInr ?? 0) * 100)
+    : 0;
+  const criticalSecurityFeePaise = params.isCritical
+    ? Math.round(Number(config.criticalSecurityFeeInr ?? 0) * 100)
+    : 0;
+  const otpPodFeePaise =
+    params.deliveryVerificationMode === 'OTP_VERIFIED'
+      ? Math.round(Number(config.otpPodFeeInr ?? 0) * 100)
+      : 0;
+  const handlingSecurityFeePaise = fragileFeePaise + criticalSecurityFeePaise + otpPodFeePaise;
+
+  let insuredValuePaise = 0;
+  let insuranceFeePaise = 0;
+  if (params.insuranceOpted && config.insuranceAvailable) {
+    const declaredPaise = Math.round((params.declaredValueInr ?? 0) * 100);
+    const maxCapPaise = Math.round(Number(config.maxInsuredValueInr ?? 0) * 100);
+    insuredValuePaise = Math.min(declaredPaise, maxCapPaise);
+    const rateBps = Math.round(Number(config.insuranceRatePct ?? 0) * 100);
+    const minFeePaise = Math.round(Number(config.insuranceMinFeeInr ?? 0) * 100);
+    insuranceFeePaise = Math.max(minFeePaise, Math.round((insuredValuePaise * rateBps) / 10000));
+  }
+
+  const carrierFreightPaise = baseFreightPaise + fuelSurchargePaise;
+  const carrierCostPaise = carrierFreightPaise + docketFeePaise + odaFeePaise + oversizeFeePaise;
 
   let codFeePaise = 0;
   if (params.paymentMode === 'COD') {
@@ -132,17 +321,37 @@ export function computeDynamicCarrierPricing(
   const platformMarkupPaise =
     config.markupType === 'FLAT'
       ? Math.round(tierMarkup * 100)
-      : Math.round((carrierCostPaise * Math.round(tierMarkup * 100)) / 10000);
+      : Math.round((carrierFreightPaise * Math.round(tierMarkup * 100)) / 10000);
 
-  const subtotalPaise = carrierCostPaise + codFeePaise + hubHandlingFeePaise + platformMarkupPaise;
+  const subtotalPaise =
+    carrierCostPaise +
+    codFeePaise +
+    hubHandlingFeePaise +
+    handlingSecurityFeePaise +
+    insuranceFeePaise +
+    platformMarkupPaise;
   const gstBps = Math.round(gstRatePct * 100);
   const gstPaise = Math.round((subtotalPaise * gstBps) / 10000);
   const finalPricePaise = subtotalPaise + gstPaise;
+
+  const liabilityCapPaise = Math.round(Number(config.liabilityCapInr ?? 0) * 100);
+  const effectiveCoverageCapPaise =
+    params.insuranceOpted && config.insuranceAvailable && insuredValuePaise > 0
+      ? insuredValuePaise
+      : liabilityCapPaise;
 
   return {
     pricingTier,
     baseFreightInr: baseFreightPaise / 100,
     fuelSurchargeInr: fuelSurchargePaise / 100,
+    docketFeeInr: docketFeePaise / 100,
+    odaFeeInr: odaFeePaise / 100,
+    oversizeFeeInr: oversizeFeePaise / 100,
+    handlingSecurityFeeInr: handlingSecurityFeePaise / 100,
+    insuranceFeeInr: insuranceFeePaise / 100,
+    insuredValueInr: insuredValuePaise / 100,
+    liabilityCapInr: liabilityCapPaise / 100,
+    effectiveCoverageCapInr: effectiveCoverageCapPaise / 100,
     carrierCostInr: carrierCostPaise / 100,
     codFeeInr: codFeePaise / 100,
     hubHandlingFeeInr: hubHandlingFeePaise / 100,
@@ -272,6 +481,59 @@ export function resolveCarrierAdapter(
   });
 }
 
+async function readRedisJson<T>(key: string): Promise<T | null> {
+  try {
+    const client = getCacheRedisClient();
+    if (client.status === 'wait') {
+      await client.connect();
+    }
+    const raw = await client.get(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeRedisJson(key: string, payload: unknown, ttlSec: number): Promise<void> {
+  try {
+    const client = getCacheRedisClient();
+    if (client.status === 'wait') {
+      await client.connect();
+    }
+    await client.set(key, JSON.stringify(payload), 'EX', ttlSec);
+  } catch {
+    // Fail-open cache write
+  }
+}
+
+export async function invalidateActiveCarriersCache(): Promise<void> {
+  try {
+    const client = getCacheRedisClient();
+    if (client.status === 'wait') {
+      await client.connect();
+    }
+    await client.del(CARRIER_CONFIG_CACHE_KEY);
+  } catch {
+    // Fail-open cache invalidation
+  }
+}
+
+export async function getActiveCarriersWithConfig(): Promise<CarrierWithConfigAndCards[]> {
+  const cached = await readRedisJson<CarrierWithConfigAndCards[]>(CARRIER_CONFIG_CACHE_KEY);
+  if (cached && Array.isArray(cached) && cached.length > 0) {
+    return cached;
+  }
+
+  const carriers = await prisma.carrier.findMany({
+    where: { isActive: true },
+    include: { config: true, rateCards: true },
+    orderBy: { name: 'asc' },
+  });
+
+  await writeRedisJson(CARRIER_CONFIG_CACHE_KEY, carriers, CARRIER_CONFIG_CACHE_TTL_SEC);
+  return carriers;
+}
+
 async function fetchCarrierQuotes(
   carrier: CarrierWithConfigAndCards,
   input: {
@@ -304,6 +566,22 @@ async function fetchCarrierQuotes(
       quotes: res.quotes,
       skippedReason: res.quotes.length === 0 ? res.unserviceableReason : undefined,
     };
+  }
+
+  const rules = buildWeightRules(carrier);
+  const chargeableWeightKg = computeChargeableWeight(input.weightKg, input.dimensionsCm, rules);
+  const rawRateCacheKey = `mca:rate:raw:v1:${carrier.code}:${input.originPincode}:${input.destinationPincode}:${chargeableWeightKg.toFixed(3)}:${input.paymentMode}:${input.shipmentType}`;
+
+  if (!options.registry) {
+    const cachedRaw = await readRedisJson<{
+      source: 'API' | 'RATE_CARD';
+      quotes: CarrierQuote[];
+      warning?: string;
+      skippedReason?: string;
+    }>(rawRateCacheKey);
+    if (cachedRaw) {
+      return cachedRaw;
+    }
   }
 
   const adapter = resolveCarrierAdapter(carrier, options.registry);
@@ -367,7 +645,11 @@ async function fetchCarrierQuotes(
     }
 
     if (apiResult.quotes.length > 0) {
-      return { source: 'API', quotes: apiResult.quotes };
+      const successPayload = { source: 'API' as const, quotes: apiResult.quotes };
+      if (!options.registry) {
+        await writeRedisJson(rawRateCacheKey, successPayload, RAW_RATE_CACHE_TTL_SEC);
+      }
+      return successPayload;
     }
 
     if (carrier.integrationMode === 'HYBRID') {
@@ -529,50 +811,71 @@ export interface CompareRatesOptions {
  * applies dynamic pricing from PostgreSQL `carrier_configs`, and tags CHEAPEST / FASTEST / RECOMMENDED.
  */
 export async function compareRates(
-  rawInput: ValidatedRateCompareInput,
+  rawInput: z.input<typeof rateCompareSchema>,
   opts: CompareRatesOptions = {},
 ): Promise<RateCompareResponseDto> {
-  const originPincode = rawInput.originPincode ?? env.kotaHubPincode;
-  const destinationPincode = rawInput.destinationPincode;
+  const input = rateCompareSchema.parse(rawInput);
+  const originPincode = input.originPincode ?? env.kotaHubPincode;
+  const destinationPincode = input.destinationPincode;
   const zone = resolveZone(originPincode, destinationPincode);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_CARRIER_TIMEOUT_MS;
   const now = opts.now ?? new Date();
   const effectiveCodAmountInr =
-    rawInput.paymentMode === 'COD'
-      ? (rawInput.codAmountInr ?? rawInput.declaredValueInr)
+    input.paymentMode === 'COD'
+      ? (input.codAmountInr ?? input.declaredValueInr)
       : 0;
 
   const dimensionsCm: DimensionsCm | undefined =
-    rawInput.lengthCm !== undefined &&
-    rawInput.widthCm !== undefined &&
-    rawInput.heightCm !== undefined
+    input.lengthCm !== undefined &&
+    input.widthCm !== undefined &&
+    input.heightCm !== undefined
       ? {
-          length: rawInput.lengthCm,
-          width: rawInput.widthCm,
-          height: rawInput.heightCm,
+          length: input.lengthCm,
+          width: input.widthCm,
+          height: input.heightCm,
         }
       : undefined;
 
-  const carriers = await prisma.carrier.findMany({
-    where: { isActive: true },
-    include: { config: true, rateCards: true },
-    orderBy: { name: 'asc' },
-  });
-
+  const carriers = await getActiveCarriersWithConfig();
   const activeWithConfig = carriers.filter((c) => c.config !== null);
+
+  const eligibleCarriers: CarrierWithConfigAndCards[] = [];
+  const ineligibleCarriers: IneligibleCarrierDto[] = [];
+
+  for (const carrier of activeWithConfig) {
+    const gaps = evaluateCarrierCapabilities(carrier.config!, input);
+    if (gaps.length > 0) {
+      ineligibleCarriers.push({
+        carrierId: carrier.id,
+        carrierCode: carrier.code,
+        carrierName: carrier.name,
+        segment: carrier.segment,
+        missingCapabilities: gaps,
+      });
+    } else {
+      eligibleCarriers.push(carrier);
+    }
+  }
+
+  ineligibleCarriers.sort(
+    (a, b) =>
+      a.missingCapabilities.length - b.missingCapabilities.length ||
+      a.carrierName.localeCompare(b.carrierName),
+  );
+
   const settled = await Promise.allSettled(
-    activeWithConfig.map((carrier) =>
+    eligibleCarriers.map((carrier) =>
       fetchCarrierQuotes(
         carrier,
         {
           originPincode,
           destinationPincode,
           zone,
-          weightKg: rawInput.weightKg,
+          weightKg: input.weightKg,
           dimensionsCm,
-          paymentMode: rawInput.paymentMode,
-          declaredValueInr: rawInput.declaredValueInr,
-          shipmentType: rawInput.shipmentType,
+          paymentMode: input.paymentMode,
+          declaredValueInr: input.declaredValueInr,
+          shipmentType: input.shipmentType,
         },
         { registry: opts.registry, timeoutMs },
       ),
@@ -583,8 +886,8 @@ export async function compareRates(
   const skippedCarriers: RateComparisonFailureDto[] = [];
   const warnings: string[] = [];
 
-  for (let i = 0; i < activeWithConfig.length; i++) {
-    const carrier = activeWithConfig[i];
+  for (let i = 0; i < eligibleCarriers.length; i++) {
+    const carrier = eligibleCarriers[i];
     const result = settled[i];
 
     if (result.status === 'rejected') {
@@ -604,11 +907,19 @@ export async function compareRates(
       continue;
     }
 
+    const cfg = carrier.config!;
     for (const quote of quotes) {
-      const pricing = computeDynamicCarrierPricing(quote, carrier.config!, {
+      const pricing = computeDynamicCarrierPricing(quote, cfg, {
         userRole: opts.userRole,
-        paymentMode: rawInput.paymentMode,
+        paymentMode: input.paymentMode,
         codAmountInr: effectiveCodAmountInr,
+        declaredValueInr: input.declaredValueInr,
+        dimensionsCm,
+        isFragile: input.isFragile,
+        isCritical: input.isCritical,
+        isOdaPincode: input.isOdaPincode,
+        deliveryVerificationMode: input.deliveryVerificationMode,
+        insuranceOpted: input.insuranceOpted,
       });
 
       options.push({
@@ -624,6 +935,20 @@ export async function compareRates(
         chargeableWeightKg: quote.chargeableWeightKg,
         baseFreightInr: pricing.baseFreightInr,
         fuelSurchargeInr: pricing.fuelSurchargeInr,
+        docketFeeInr: pricing.docketFeeInr,
+        odaFeeInr: pricing.odaFeeInr,
+        oversizeFeeInr: pricing.oversizeFeeInr,
+        handlingSecurityFeeInr: pricing.handlingSecurityFeeInr,
+        insuranceFeeInr: pricing.insuranceFeeInr,
+        insuredValueInr: pricing.insuredValueInr,
+        liabilityCapInr: pricing.liabilityCapInr,
+        effectiveCoverageCapInr: pricing.effectiveCoverageCapInr,
+        insuranceAvailable: cfg.insuranceAvailable,
+        supportsFragile: cfg.supportsFragile,
+        supportsCriticalCargo: cfg.supportsCriticalCargo,
+        supportsOtpPod: cfg.supportsOtpPod,
+        supportsSignaturePhotoPod: cfg.supportsSignaturePhotoPod,
+        supportsMultiPiece: cfg.supportsMultiPiece,
         carrierCostInr: pricing.carrierCostInr,
         codFeeInr: pricing.codFeeInr,
         hubHandlingFeeInr: pricing.hubHandlingFeeInr,
@@ -642,7 +967,7 @@ export async function compareRates(
     }
   }
 
-  const successRates = await fetchCarrierDeliverySuccessRates(activeWithConfig.map((c) => c.id));
+  const successRates = await fetchCarrierDeliverySuccessRates(eligibleCarriers.map((c) => c.id));
   assignSmartTags(options, successRates);
 
   options.sort(
@@ -659,6 +984,9 @@ export async function compareRates(
     destinationPincode,
     zone,
     options,
+    ineligibleCarriers,
+    eligibleCount: options.length,
+    ineligibleCount: ineligibleCarriers.length,
     skippedCarriers,
     warnings,
   };
@@ -669,6 +997,21 @@ export interface BookingQuoteLookupResult {
   adapter: ICarrierAdapter | null;
   quote: CarrierQuote;
   pricing: DynamicPriceBreakdown;
+}
+
+export class CarrierCapabilityRejectedError extends Error {
+  public readonly statusCode = 400;
+  public readonly code = 'CARRIER_CAPABILITY_UNSUPPORTED';
+  public readonly missingCapabilities: CarrierCapabilityGapDto[];
+
+  constructor(carrierCode: string, missingCapabilities: CarrierCapabilityGapDto[]) {
+    super(
+      `${carrierCode} does not support selected shipment requirements: ${missingCapabilities
+        .map((c) => c.label)
+        .join(', ')}`,
+    );
+    this.missingCapabilities = missingCapabilities;
+  }
 }
 
 /**
@@ -687,6 +1030,12 @@ export async function getAuthoritativeQuoteForBooking(params: {
   codAmountInr: number;
   shipmentType: ValidatedRateCompareInput['shipmentType'];
   userRole: UserRole;
+  pieceCount?: number;
+  isFragile?: boolean;
+  isCritical?: boolean;
+  isOdaPincode?: boolean;
+  deliveryVerificationMode?: DeliveryVerificationMode;
+  insuranceOpted?: boolean;
   registry?: CarrierRegistry;
   timeoutMs?: number;
 }): Promise<BookingQuoteLookupResult> {
@@ -698,6 +1047,24 @@ export async function getAuthoritativeQuoteForBooking(params: {
 
   if (!carrier || !carrier.isActive || !carrier.config) {
     throw new Error(`Carrier ${code} is not active or configured`);
+  }
+
+  const missing = evaluateCarrierCapabilities(carrier.config, {
+    weightKg: params.weightKg,
+    lengthCm: params.dimensionsCm?.length,
+    widthCm: params.dimensionsCm?.width,
+    heightCm: params.dimensionsCm?.height,
+    declaredValueInr: params.declaredValueInr,
+    pieceCount: params.pieceCount,
+    isFragile: params.isFragile,
+    isCritical: params.isCritical,
+    isOdaPincode: params.isOdaPincode,
+    deliveryVerificationMode: params.deliveryVerificationMode,
+    insuranceOpted: params.insuranceOpted,
+  });
+
+  if (missing.length > 0) {
+    throw new CarrierCapabilityRejectedError(carrier.code, missing);
   }
 
   const zone = resolveZone(params.originPincode, params.destinationPincode);
@@ -734,6 +1101,13 @@ export async function getAuthoritativeQuoteForBooking(params: {
     userRole: params.userRole,
     paymentMode: params.paymentMode,
     codAmountInr: params.codAmountInr,
+    declaredValueInr: params.declaredValueInr,
+    dimensionsCm: params.dimensionsCm,
+    isFragile: params.isFragile,
+    isCritical: params.isCritical,
+    isOdaPincode: params.isOdaPincode,
+    deliveryVerificationMode: params.deliveryVerificationMode,
+    insuranceOpted: params.insuranceOpted,
   });
 
   return {
@@ -760,6 +1134,11 @@ export async function quoteCarrierServiceForShipment(params: {
   codAmountInr: number;
   shipmentType?: ValidatedRateCompareInput['shipmentType'];
   userRole: UserRole;
+  isFragile?: boolean;
+  isCritical?: boolean;
+  isOdaPincode?: boolean;
+  deliveryVerificationMode?: DeliveryVerificationMode;
+  insuranceOpted?: boolean;
   registry?: CarrierRegistry;
   timeoutMs?: number;
 }): Promise<{ quote: CarrierQuote; pricing: DynamicPriceBreakdown }> {
@@ -797,6 +1176,13 @@ export async function quoteCarrierServiceForShipment(params: {
     userRole: params.userRole,
     paymentMode: params.paymentMode,
     codAmountInr: params.codAmountInr,
+    declaredValueInr: params.declaredValueInr,
+    dimensionsCm: params.dimensionsCm,
+    isFragile: params.isFragile,
+    isCritical: params.isCritical,
+    isOdaPincode: params.isOdaPincode,
+    deliveryVerificationMode: params.deliveryVerificationMode,
+    insuranceOpted: params.insuranceOpted,
   });
 
   return { quote, pricing };

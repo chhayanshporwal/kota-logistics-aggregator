@@ -1,8 +1,10 @@
 import type { NextFunction, Request, Response } from 'express';
+import { getCacheRedisClient } from '../queues/redis';
 
 export interface RateLimiterOptions {
   windowMs: number;
   maxRequests: number;
+  keyPrefix?: string;
 }
 
 interface BucketEntry {
@@ -11,60 +13,95 @@ interface BucketEntry {
 }
 
 export interface RateLimiterHandle {
-  middleware: (req: Request, res: Response, next: NextFunction) => void;
+  middleware: (req: Request, res: Response, next: NextFunction) => void | Promise<void>;
+  configure: (nextOptions: Partial<RateLimiterOptions>) => void;
   reset: () => void;
-  configure: (overrides: Partial<RateLimiterOptions>) => void;
+}
+
+function resolveClientIp(req: Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim().length > 0) {
+    return forwarded.split(',')[0].trim();
+  }
+  return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
 /**
- * Lightweight in-memory fixed-window IP rate limiter for public endpoints.
- * Exposes `reset()` and `configure()` hooks for deterministic unit/integration testing.
+ * Redis-backed fixed-window IP rate limiter with graceful fail-open and deterministic
+ * in-memory tracking in `NODE_ENV === 'test'` (or when Redis is unavailable).
  */
 export function createIpRateLimiter(initialOptions: RateLimiterOptions): RateLimiterHandle {
-  let options: RateLimiterOptions = { ...initialOptions };
+  let windowMs = initialOptions.windowMs;
+  let maxRequests = initialOptions.maxRequests;
+  let keyPrefix = initialOptions.keyPrefix ?? 'ip';
   const buckets = new Map<string, BucketEntry>();
 
-  const middleware = (req: Request, res: Response, next: NextFunction): void => {
+  const applyMemoryLimit = (ip: string, res: Response, next: NextFunction) => {
     const now = Date.now();
-    const key = req.ip || req.socket.remoteAddress || 'unknown';
-    let entry = buckets.get(key);
+    const existing = buckets.get(ip);
 
-    if (!entry || entry.resetAt <= now) {
-      entry = { count: 0, resetAt: now + options.windowMs };
-      buckets.set(key, entry);
-    }
-
-    entry.count += 1;
-    const remaining = Math.max(0, options.maxRequests - entry.count);
-    res.setHeader('X-RateLimit-Limit', String(options.maxRequests));
-    res.setHeader('X-RateLimit-Remaining', String(remaining));
-
-    if (entry.count > options.maxRequests) {
-      const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
-      res.setHeader('Retry-After', String(retryAfterSec));
-      res.status(429).json({
-        error: 'Too many rate comparison requests. Please try again shortly.',
-      });
+    if (!existing || now >= existing.resetAt) {
+      buckets.set(ip, { count: 1, resetAt: now + windowMs });
+      next();
       return;
     }
 
-    // Prune expired buckets opportunistically when map grows
-    if (buckets.size > 1000) {
-      for (const [k, v] of buckets.entries()) {
-        if (v.resetAt <= now) buckets.delete(k);
-      }
+    existing.count += 1;
+    if (existing.count > maxRequests) {
+      const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      res.status(429).json({
+        error: 'Too many requests, please try again shortly.',
+      });
+      return;
     }
 
     next();
   };
 
+  const middleware = async (req: Request, res: Response, next: NextFunction) => {
+    const ip = resolveClientIp(req);
+
+    if (process.env.NODE_ENV === 'test') {
+      applyMemoryLimit(ip, res, next);
+      return;
+    }
+
+    try {
+      const client = getCacheRedisClient();
+      if (client.status === 'wait') {
+        await client.connect();
+      }
+      const redisKey = `rl:${keyPrefix}:${ip}`;
+      const count = await client.incr(redisKey);
+      if (count === 1) {
+        await client.pexpire(redisKey, windowMs);
+      }
+      if (count > maxRequests) {
+        const pttl = await client.pttl(redisKey);
+        const retryAfterSec = Math.max(1, Math.ceil((pttl > 0 ? pttl : windowMs) / 1000));
+        res.setHeader('Retry-After', String(retryAfterSec));
+        res.status(429).json({
+          error: 'Too many requests, please try again shortly.',
+        });
+        return;
+      }
+      next();
+    } catch {
+      // Fail-open when Redis is unavailable so requests never error out on cache hiccups
+      next();
+    }
+  };
+
   return {
     middleware,
-    reset: () => {
+    configure(nextOptions) {
+      if (nextOptions.windowMs !== undefined) windowMs = nextOptions.windowMs;
+      if (nextOptions.maxRequests !== undefined) maxRequests = nextOptions.maxRequests;
+      if (nextOptions.keyPrefix !== undefined) keyPrefix = nextOptions.keyPrefix;
       buckets.clear();
     },
-    configure: (overrides) => {
-      options = { ...options, ...overrides };
+    reset() {
       buckets.clear();
     },
   };

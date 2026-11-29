@@ -9,6 +9,7 @@ import { authenticate, requireRole } from '../middleware/auth';
 import { wrap } from '../utils/asyncWrap';
 import { encrypt } from '../utils/crypto';
 import { parseRateCardCsv, replaceCarrierRateCards } from '../carriers/rateCard.service';
+import { invalidateActiveCarriersCache } from '../services/rateComparison.service';
 
 const router = Router();
 
@@ -42,6 +43,26 @@ const updateCarrierConfigSchema = z
     liabilityCapInr: z.number().finite().nonnegative().max(10000000).optional(),
     claimWindowDays: z.number().int().min(1).max(365).optional(),
     disputeWindowHrs: z.number().int().min(1).max(720).optional(),
+    supportsFragile: z.boolean().optional(),
+    supportsCriticalCargo: z.boolean().optional(),
+    supportsOtpPod: z.boolean().optional(),
+    supportsSignaturePhotoPod: z.boolean().optional(),
+    supportsMultiPiece: z.boolean().optional(),
+    supportsOda: z.boolean().optional(),
+    supportsOversize: z.boolean().optional(),
+    maxWeightKg: z.number().finite().positive().max(100000).nullable().optional(),
+    fuelSurchargePct: z.number().finite().min(0).max(100).optional(),
+    docketFeeInr: z.number().finite().nonnegative().max(100000).optional(),
+    odaSurchargeInr: z.number().finite().nonnegative().max(100000).optional(),
+    oversizeThresholdCm: z.number().int().min(1).max(10000).optional(),
+    oversizeFeeInr: z.number().finite().nonnegative().max(100000).optional(),
+    fragileHandlingFeeInr: z.number().finite().nonnegative().max(100000).optional(),
+    criticalSecurityFeeInr: z.number().finite().nonnegative().max(100000).optional(),
+    otpPodFeeInr: z.number().finite().nonnegative().max(100000).optional(),
+    insuranceAvailable: z.boolean().optional(),
+    insuranceRatePct: z.number().finite().min(0).max(100).optional(),
+    insuranceMinFeeInr: z.number().finite().nonnegative().max(100000).optional(),
+    maxInsuredValueInr: z.number().finite().nonnegative().max(100000000).optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: 'At least one field must be provided to update',
@@ -93,6 +114,26 @@ function snapshotForAudit(carrier: CarrierWithDetails): Prisma.JsonObject {
           liabilityCapInr: cfg.liabilityCapInr.toString(),
           claimWindowDays: cfg.claimWindowDays,
           disputeWindowHrs: cfg.disputeWindowHrs,
+          supportsFragile: cfg.supportsFragile,
+          supportsCriticalCargo: cfg.supportsCriticalCargo,
+          supportsOtpPod: cfg.supportsOtpPod,
+          supportsSignaturePhotoPod: cfg.supportsSignaturePhotoPod,
+          supportsMultiPiece: cfg.supportsMultiPiece,
+          supportsOda: cfg.supportsOda,
+          supportsOversize: cfg.supportsOversize,
+          maxWeightKg: cfg.maxWeightKg !== null ? cfg.maxWeightKg.toString() : null,
+          fuelSurchargePct: cfg.fuelSurchargePct.toString(),
+          docketFeeInr: cfg.docketFeeInr.toString(),
+          odaSurchargeInr: cfg.odaSurchargeInr.toString(),
+          oversizeThresholdCm: cfg.oversizeThresholdCm,
+          oversizeFeeInr: cfg.oversizeFeeInr.toString(),
+          fragileHandlingFeeInr: cfg.fragileHandlingFeeInr.toString(),
+          criticalSecurityFeeInr: cfg.criticalSecurityFeeInr.toString(),
+          otpPodFeeInr: cfg.otpPodFeeInr.toString(),
+          insuranceAvailable: cfg.insuranceAvailable,
+          insuranceRatePct: cfg.insuranceRatePct.toString(),
+          insuranceMinFeeInr: cfg.insuranceMinFeeInr.toString(),
+          maxInsuredValueInr: cfg.maxInsuredValueInr.toString(),
         }
       : null,
   };
@@ -139,9 +180,7 @@ router.get(
   }),
 );
 
-router.patch(
-  '/:id/config',
-  wrap(async (req, res) => {
+const handleUpdateCarrierConfig = wrap(async (req, res) => {
     const idCheck = uuidSchema.safeParse(req.params.id);
     if (!idCheck.success) {
       res.status(400).json({ error: 'Invalid carrier ID' });
@@ -228,6 +267,60 @@ router.patch(
       if (input.disputeWindowHrs !== undefined) {
         configUpdate.disputeWindowHrs = input.disputeWindowHrs;
       }
+      if (input.supportsFragile !== undefined) configUpdate.supportsFragile = input.supportsFragile;
+      if (input.supportsCriticalCargo !== undefined) {
+        configUpdate.supportsCriticalCargo = input.supportsCriticalCargo;
+      }
+      if (input.supportsOtpPod !== undefined) configUpdate.supportsOtpPod = input.supportsOtpPod;
+      if (input.supportsSignaturePhotoPod !== undefined) {
+        configUpdate.supportsSignaturePhotoPod = input.supportsSignaturePhotoPod;
+      }
+      if (input.supportsMultiPiece !== undefined) {
+        configUpdate.supportsMultiPiece = input.supportsMultiPiece;
+      }
+      if (input.supportsOda !== undefined) configUpdate.supportsOda = input.supportsOda;
+      if (input.supportsOversize !== undefined) {
+        configUpdate.supportsOversize = input.supportsOversize;
+      }
+      if (input.maxWeightKg !== undefined) {
+        configUpdate.maxWeightKg = input.maxWeightKg === null ? null : input.maxWeightKg.toFixed(2);
+      }
+      if (input.fuelSurchargePct !== undefined) {
+        configUpdate.fuelSurchargePct = input.fuelSurchargePct.toFixed(2);
+      }
+      if (input.docketFeeInr !== undefined) {
+        configUpdate.docketFeeInr = input.docketFeeInr.toFixed(2);
+      }
+      if (input.odaSurchargeInr !== undefined) {
+        configUpdate.odaSurchargeInr = input.odaSurchargeInr.toFixed(2);
+      }
+      if (input.oversizeThresholdCm !== undefined) {
+        configUpdate.oversizeThresholdCm = input.oversizeThresholdCm;
+      }
+      if (input.oversizeFeeInr !== undefined) {
+        configUpdate.oversizeFeeInr = input.oversizeFeeInr.toFixed(2);
+      }
+      if (input.fragileHandlingFeeInr !== undefined) {
+        configUpdate.fragileHandlingFeeInr = input.fragileHandlingFeeInr.toFixed(2);
+      }
+      if (input.criticalSecurityFeeInr !== undefined) {
+        configUpdate.criticalSecurityFeeInr = input.criticalSecurityFeeInr.toFixed(2);
+      }
+      if (input.otpPodFeeInr !== undefined) {
+        configUpdate.otpPodFeeInr = input.otpPodFeeInr.toFixed(2);
+      }
+      if (input.insuranceAvailable !== undefined) {
+        configUpdate.insuranceAvailable = input.insuranceAvailable;
+      }
+      if (input.insuranceRatePct !== undefined) {
+        configUpdate.insuranceRatePct = input.insuranceRatePct.toFixed(2);
+      }
+      if (input.insuranceMinFeeInr !== undefined) {
+        configUpdate.insuranceMinFeeInr = input.insuranceMinFeeInr.toFixed(2);
+      }
+      if (input.maxInsuredValueInr !== undefined) {
+        configUpdate.maxInsuredValueInr = input.maxInsuredValueInr.toFixed(2);
+      }
 
       await tx.carrier.update({
         where: { id: carrierId },
@@ -274,9 +367,12 @@ router.patch(
       return;
     }
 
+    await invalidateActiveCarriersCache();
     res.json({ carrier: outcome.carrier });
-  }),
-);
+});
+
+router.patch('/:id/config', handleUpdateCarrierConfig);
+router.put('/:id/config', handleUpdateCarrierConfig);
 
 router.post(
   '/:id/rate-card',
@@ -339,6 +435,7 @@ router.post(
       return count;
     });
 
+    await invalidateActiveCarriersCache();
     res.json({ carrierId, replacedCount });
   }),
 );

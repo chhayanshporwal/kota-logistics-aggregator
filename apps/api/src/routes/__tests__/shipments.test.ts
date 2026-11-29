@@ -537,4 +537,35 @@ describe('Shipments: Booking, e-Way Bill, 4x6 PDF Label & Cancellation', () => {
       true,
     );
   });
+
+  it('rejects booking with 400 and missingCapabilities without debiting wallet when carrier lacks selected capability', async () => {
+    const beforeWallet = await prisma.wallet.findUniqueOrThrow({ where: { userId: vendorUserId } });
+
+    const res = await request(app)
+      .post('/api/v1/shipments')
+      .set('Authorization', `Bearer ${vendorToken}`)
+      .set('Idempotency-Key', `cap-reject-${Date.now()}`)
+      .send({
+        carrierCode: 'PROFESSIONAL',
+        serviceType: 'SURFACE',
+        fulfillmentMode: 'PICKUP',
+        paymentMode: 'PREPAID',
+        declaredValueInr: 2000,
+        weightKg: 1.0,
+        shipmentType: 'PARCEL',
+        isFragile: true,
+        isCritical: true,
+        insuranceOpted: true,
+        origin: ORIGIN_KOTA,
+        destination: DEST_MUMBAI,
+      });
+
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('CARRIER_CAPABILITY_UNSUPPORTED');
+    expect(Array.isArray(res.body.missingCapabilities)).toBe(true);
+    expect(res.body.missingCapabilities.length).toBeGreaterThanOrEqual(2);
+
+    const afterWallet = await prisma.wallet.findUniqueOrThrow({ where: { userId: vendorUserId } });
+    expect(afterWallet.balanceInr.toFixed(2)).toBe(beforeWallet.balanceInr.toFixed(2));
+  });
 });

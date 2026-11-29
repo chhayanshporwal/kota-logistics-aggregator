@@ -29,10 +29,366 @@ export interface CarrierPreset {
   liabilityCapInr: string;
   claimWindowDays: number;
   disputeWindowHrs: number;
+  supportsFragile: boolean;
+  supportsCriticalCargo: boolean;
+  supportsOtpPod: boolean;
+  supportsSignaturePhotoPod: boolean;
+  supportsMultiPiece: boolean;
+  supportsOda: boolean;
+  supportsOversize: boolean;
+  maxWeightKg: string | null;
+  fuelSurchargePct: string;
+  docketFeeInr: string;
+  odaSurchargeInr: string;
+  oversizeThresholdCm: number;
+  oversizeFeeInr: string;
+  fragileHandlingFeeInr: string;
+  criticalSecurityFeeInr: string;
+  otpPodFeeInr: string;
+  insuranceAvailable: boolean;
+  insuranceRatePct: string;
+  insuranceMinFeeInr: string;
+  maxInsuredValueInr: string;
 }
 
+interface CarrierCapabilityBaseline {
+  supportsFragile: boolean;
+  supportsCriticalCargo: boolean;
+  supportsOtpPod: boolean;
+  supportsSignaturePhotoPod: boolean;
+  supportsMultiPiece: boolean;
+  supportsOda: boolean;
+  supportsOversize: boolean;
+  maxWeightKg: string | null;
+  fuelSurchargePct: string;
+  docketFeeInr: string;
+  odaSurchargeInr: string;
+  oversizeThresholdCm: number;
+  oversizeFeeInr: string;
+  fragileHandlingFeeInr: string;
+  criticalSecurityFeeInr: string;
+  otpPodFeeInr: string;
+  insuranceAvailable: boolean;
+  insuranceRatePct: string;
+  insuranceMinFeeInr: string;
+  maxInsuredValueInr: string;
+}
+
+const CAPABILITY_BASELINES: Record<string, CarrierCapabilityBaseline> = {
+  BLUEDART: {
+    supportsFragile: true,
+    supportsCriticalCargo: true,
+    supportsOtpPod: true,
+    supportsSignaturePhotoPod: true,
+    supportsMultiPiece: true,
+    supportsOda: true,
+    supportsOversize: true,
+    maxWeightKg: '50.00',
+    fuelSurchargePct: '0.00',
+    docketFeeInr: '0.00',
+    odaSurchargeInr: '150.00',
+    oversizeThresholdCm: 120,
+    oversizeFeeInr: '200.00',
+    fragileHandlingFeeInr: '50.00',
+    criticalSecurityFeeInr: '150.00',
+    otpPodFeeInr: '15.00',
+    insuranceAvailable: true,
+    insuranceRatePct: '1.00',
+    insuranceMinFeeInr: '50.00',
+    maxInsuredValueInr: '200000.00',
+  },
+  DELHIVERY: {
+    supportsFragile: true,
+    supportsCriticalCargo: true,
+    supportsOtpPod: true,
+    supportsSignaturePhotoPod: true,
+    supportsMultiPiece: true,
+    supportsOda: true,
+    supportsOversize: true,
+    maxWeightKg: '50.00',
+    fuelSurchargePct: '0.00',
+    docketFeeInr: '0.00',
+    odaSurchargeInr: '140.00',
+    oversizeThresholdCm: 120,
+    oversizeFeeInr: '180.00',
+    fragileHandlingFeeInr: '45.00',
+    criticalSecurityFeeInr: '140.00',
+    otpPodFeeInr: '15.00',
+    insuranceAvailable: true,
+    insuranceRatePct: '1.00',
+    insuranceMinFeeInr: '50.00',
+    maxInsuredValueInr: '100000.00',
+  },
+  DTDC: {
+    supportsFragile: true,
+    supportsCriticalCargo: true,
+    supportsOtpPod: true,
+    supportsSignaturePhotoPod: true,
+    supportsMultiPiece: true,
+    supportsOda: true,
+    supportsOversize: true,
+    maxWeightKg: '50.00',
+    fuelSurchargePct: '0.00',
+    docketFeeInr: '0.00',
+    odaSurchargeInr: '150.00',
+    oversizeThresholdCm: 120,
+    oversizeFeeInr: '180.00',
+    fragileHandlingFeeInr: '50.00',
+    criticalSecurityFeeInr: '150.00',
+    otpPodFeeInr: '15.00',
+    insuranceAvailable: true,
+    insuranceRatePct: '1.00',
+    insuranceMinFeeInr: '50.00',
+    maxInsuredValueInr: '100000.00',
+  },
+  FEDEX: {
+    supportsFragile: true,
+    supportsCriticalCargo: true,
+    supportsOtpPod: false,
+    supportsSignaturePhotoPod: true,
+    supportsMultiPiece: true,
+    supportsOda: true,
+    supportsOversize: true,
+    maxWeightKg: '70.00',
+    fuelSurchargePct: '0.00',
+    docketFeeInr: '0.00',
+    odaSurchargeInr: '200.00',
+    oversizeThresholdCm: 120,
+    oversizeFeeInr: '250.00',
+    fragileHandlingFeeInr: '75.00',
+    criticalSecurityFeeInr: '250.00',
+    otpPodFeeInr: '0.00',
+    insuranceAvailable: true,
+    insuranceRatePct: '1.25',
+    insuranceMinFeeInr: '75.00',
+    maxInsuredValueInr: '500000.00',
+  },
+  ECOM_EXPRESS: {
+    supportsFragile: true,
+    supportsCriticalCargo: false,
+    supportsOtpPod: true,
+    supportsSignaturePhotoPod: true,
+    supportsMultiPiece: false,
+    supportsOda: true,
+    supportsOversize: true,
+    maxWeightKg: '30.00',
+    fuelSurchargePct: '0.00',
+    docketFeeInr: '0.00',
+    odaSurchargeInr: '125.00',
+    oversizeThresholdCm: 120,
+    oversizeFeeInr: '175.00',
+    fragileHandlingFeeInr: '40.00',
+    criticalSecurityFeeInr: '0.00',
+    otpPodFeeInr: '12.00',
+    insuranceAvailable: true,
+    insuranceRatePct: '1.00',
+    insuranceMinFeeInr: '50.00',
+    maxInsuredValueInr: '50000.00',
+  },
+  XPRESSBEES: {
+    supportsFragile: true,
+    supportsCriticalCargo: false,
+    supportsOtpPod: true,
+    supportsSignaturePhotoPod: true,
+    supportsMultiPiece: false,
+    supportsOda: true,
+    supportsOversize: true,
+    maxWeightKg: '30.00',
+    fuelSurchargePct: '0.00',
+    docketFeeInr: '0.00',
+    odaSurchargeInr: '125.00',
+    oversizeThresholdCm: 120,
+    oversizeFeeInr: '175.00',
+    fragileHandlingFeeInr: '40.00',
+    criticalSecurityFeeInr: '0.00',
+    otpPodFeeInr: '12.00',
+    insuranceAvailable: true,
+    insuranceRatePct: '1.00',
+    insuranceMinFeeInr: '50.00',
+    maxInsuredValueInr: '50000.00',
+  },
+  SHADOWFAX: {
+    supportsFragile: true,
+    supportsCriticalCargo: false,
+    supportsOtpPod: true,
+    supportsSignaturePhotoPod: true,
+    supportsMultiPiece: false,
+    supportsOda: false,
+    supportsOversize: true,
+    maxWeightKg: '20.00',
+    fuelSurchargePct: '0.00',
+    docketFeeInr: '0.00',
+    odaSurchargeInr: '0.00',
+    oversizeThresholdCm: 120,
+    oversizeFeeInr: '150.00',
+    fragileHandlingFeeInr: '40.00',
+    criticalSecurityFeeInr: '0.00',
+    otpPodFeeInr: '10.00',
+    insuranceAvailable: false,
+    insuranceRatePct: '0.00',
+    insuranceMinFeeInr: '0.00',
+    maxInsuredValueInr: '0.00',
+  },
+  TRACKON: {
+    supportsFragile: true,
+    supportsCriticalCargo: false,
+    supportsOtpPod: false,
+    supportsSignaturePhotoPod: false,
+    supportsMultiPiece: false,
+    supportsOda: true,
+    supportsOversize: true,
+    maxWeightKg: '30.00',
+    fuelSurchargePct: '0.00',
+    docketFeeInr: '0.00',
+    odaSurchargeInr: '140.00',
+    oversizeThresholdCm: 120,
+    oversizeFeeInr: '180.00',
+    fragileHandlingFeeInr: '45.00',
+    criticalSecurityFeeInr: '0.00',
+    otpPodFeeInr: '0.00',
+    insuranceAvailable: false,
+    insuranceRatePct: '0.00',
+    insuranceMinFeeInr: '0.00',
+    maxInsuredValueInr: '0.00',
+  },
+  PROFESSIONAL: {
+    supportsFragile: false,
+    supportsCriticalCargo: false,
+    supportsOtpPod: false,
+    supportsSignaturePhotoPod: false,
+    supportsMultiPiece: false,
+    supportsOda: true,
+    supportsOversize: true,
+    maxWeightKg: '25.00',
+    fuelSurchargePct: '0.00',
+    docketFeeInr: '0.00',
+    odaSurchargeInr: '120.00',
+    oversizeThresholdCm: 120,
+    oversizeFeeInr: '150.00',
+    fragileHandlingFeeInr: '0.00',
+    criticalSecurityFeeInr: '0.00',
+    otpPodFeeInr: '0.00',
+    insuranceAvailable: false,
+    insuranceRatePct: '0.00',
+    insuranceMinFeeInr: '0.00',
+    maxInsuredValueInr: '0.00',
+  },
+  GATI: {
+    supportsFragile: true,
+    supportsCriticalCargo: true,
+    supportsOtpPod: false,
+    supportsSignaturePhotoPod: true,
+    supportsMultiPiece: true,
+    supportsOda: true,
+    supportsOversize: true,
+    maxWeightKg: '2000.00',
+    fuelSurchargePct: '0.00',
+    docketFeeInr: '0.00',
+    odaSurchargeInr: '250.00',
+    oversizeThresholdCm: 120,
+    oversizeFeeInr: '350.00',
+    fragileHandlingFeeInr: '75.00',
+    criticalSecurityFeeInr: '250.00',
+    otpPodFeeInr: '0.00',
+    insuranceAvailable: true,
+    insuranceRatePct: '1.25',
+    insuranceMinFeeInr: '100.00',
+    maxInsuredValueInr: '500000.00',
+  },
+  SAFEXPRESS: {
+    supportsFragile: true,
+    supportsCriticalCargo: true,
+    supportsOtpPod: false,
+    supportsSignaturePhotoPod: true,
+    supportsMultiPiece: true,
+    supportsOda: true,
+    supportsOversize: true,
+    maxWeightKg: '2000.00',
+    fuelSurchargePct: '0.00',
+    docketFeeInr: '0.00',
+    odaSurchargeInr: '250.00',
+    oversizeThresholdCm: 120,
+    oversizeFeeInr: '350.00',
+    fragileHandlingFeeInr: '75.00',
+    criticalSecurityFeeInr: '250.00',
+    otpPodFeeInr: '0.00',
+    insuranceAvailable: true,
+    insuranceRatePct: '1.25',
+    insuranceMinFeeInr: '100.00',
+    maxInsuredValueInr: '500000.00',
+  },
+  TCI_XPS: {
+    supportsFragile: true,
+    supportsCriticalCargo: true,
+    supportsOtpPod: false,
+    supportsSignaturePhotoPod: true,
+    supportsMultiPiece: true,
+    supportsOda: true,
+    supportsOversize: true,
+    maxWeightKg: '1500.00',
+    fuelSurchargePct: '0.00',
+    docketFeeInr: '0.00',
+    odaSurchargeInr: '250.00',
+    oversizeThresholdCm: 120,
+    oversizeFeeInr: '300.00',
+    fragileHandlingFeeInr: '75.00',
+    criticalSecurityFeeInr: '200.00',
+    otpPodFeeInr: '0.00',
+    insuranceAvailable: true,
+    insuranceRatePct: '1.00',
+    insuranceMinFeeInr: '75.00',
+    maxInsuredValueInr: '300000.00',
+  },
+  RIVIGO: {
+    supportsFragile: true,
+    supportsCriticalCargo: false,
+    supportsOtpPod: false,
+    supportsSignaturePhotoPod: true,
+    supportsMultiPiece: true,
+    supportsOda: true,
+    supportsOversize: true,
+    maxWeightKg: '1500.00',
+    fuelSurchargePct: '0.00',
+    docketFeeInr: '0.00',
+    odaSurchargeInr: '250.00',
+    oversizeThresholdCm: 120,
+    oversizeFeeInr: '300.00',
+    fragileHandlingFeeInr: '75.00',
+    criticalSecurityFeeInr: '0.00',
+    otpPodFeeInr: '0.00',
+    insuranceAvailable: true,
+    insuranceRatePct: '1.00',
+    insuranceMinFeeInr: '75.00',
+    maxInsuredValueInr: '200000.00',
+  },
+  VRL: {
+    supportsFragile: true,
+    supportsCriticalCargo: false,
+    supportsOtpPod: false,
+    supportsSignaturePhotoPod: false,
+    supportsMultiPiece: true,
+    supportsOda: true,
+    supportsOversize: true,
+    maxWeightKg: '2000.00',
+    fuelSurchargePct: '0.00',
+    docketFeeInr: '0.00',
+    odaSurchargeInr: '250.00',
+    oversizeThresholdCm: 120,
+    oversizeFeeInr: '300.00',
+    fragileHandlingFeeInr: '75.00',
+    criticalSecurityFeeInr: '0.00',
+    otpPodFeeInr: '0.00',
+    insuranceAvailable: false,
+    insuranceRatePct: '0.00',
+    insuranceMinFeeInr: '0.00',
+    maxInsuredValueInr: '0.00',
+  },
+};
+
+type CoreCarrierPreset = Omit<CarrierPreset, keyof CarrierCapabilityBaseline>;
+
 /** 14 verified carriers with industry default presets per SRS Section 4 */
-export const CARRIER_PRESETS: readonly CarrierPreset[] = [
+const CORE_CARRIER_PRESETS: readonly CoreCarrierPreset[] = [
   {
     code: 'DTDC',
     name: 'DTDC',
@@ -329,6 +685,11 @@ export const CARRIER_PRESETS: readonly CarrierPreset[] = [
   },
 ];
 
+export const CARRIER_PRESETS: readonly CarrierPreset[] = CORE_CARRIER_PRESETS.map((preset) => ({
+  ...preset,
+  ...CAPABILITY_BASELINES[preset.code],
+}));
+
 export interface DevAccountSeed {
   role: UserRole;
   name: string;
@@ -412,6 +773,26 @@ export async function seedDatabase(prisma: PrismaClient, encryptionKey: string):
       liabilityCapInr: preset.liabilityCapInr,
       claimWindowDays: preset.claimWindowDays,
       disputeWindowHrs: preset.disputeWindowHrs,
+      supportsFragile: preset.supportsFragile,
+      supportsCriticalCargo: preset.supportsCriticalCargo,
+      supportsOtpPod: preset.supportsOtpPod,
+      supportsSignaturePhotoPod: preset.supportsSignaturePhotoPod,
+      supportsMultiPiece: preset.supportsMultiPiece,
+      supportsOda: preset.supportsOda,
+      supportsOversize: preset.supportsOversize,
+      maxWeightKg: preset.maxWeightKg,
+      fuelSurchargePct: preset.fuelSurchargePct,
+      docketFeeInr: preset.docketFeeInr,
+      odaSurchargeInr: preset.odaSurchargeInr,
+      oversizeThresholdCm: preset.oversizeThresholdCm,
+      oversizeFeeInr: preset.oversizeFeeInr,
+      fragileHandlingFeeInr: preset.fragileHandlingFeeInr,
+      criticalSecurityFeeInr: preset.criticalSecurityFeeInr,
+      otpPodFeeInr: preset.otpPodFeeInr,
+      insuranceAvailable: preset.insuranceAvailable,
+      insuranceRatePct: preset.insuranceRatePct,
+      insuranceMinFeeInr: preset.insuranceMinFeeInr,
+      maxInsuredValueInr: preset.maxInsuredValueInr,
     };
 
     const carrier = await prisma.carrier.upsert({

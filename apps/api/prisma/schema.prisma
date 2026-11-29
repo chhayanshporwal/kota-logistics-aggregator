@@ -174,6 +174,12 @@ enum CounterPaymentMode {
   CARD
 }
 
+enum DeliveryVerificationMode {
+  STANDARD
+  OTP_VERIFIED
+  SIGNATURE_PHOTO_POD
+}
+
 // ── Models ─────────────────────────────────────────────
 
 model User {
@@ -267,6 +273,26 @@ model CarrierConfig {
   liabilityCapInr   Decimal    @map("liability_cap_inr") @db.Decimal(12, 2)
   claimWindowDays   Int        @map("claim_window_days")
   disputeWindowHrs  Int        @map("dispute_window_hrs")
+  supportsFragile            Boolean   @default(true) @map("supports_fragile")
+  supportsCriticalCargo      Boolean   @default(false) @map("supports_critical_cargo")
+  supportsOtpPod             Boolean   @default(false) @map("supports_otp_pod")
+  supportsSignaturePhotoPod  Boolean   @default(true) @map("supports_signature_photo_pod")
+  supportsMultiPiece         Boolean   @default(false) @map("supports_multi_piece")
+  supportsOda                Boolean   @default(true) @map("supports_oda")
+  supportsOversize           Boolean   @default(true) @map("supports_oversize")
+  maxWeightKg                Decimal?  @map("max_weight_kg") @db.Decimal(10, 2)
+  fuelSurchargePct           Decimal   @default(0) @map("fuel_surcharge_pct") @db.Decimal(5, 2)
+  docketFeeInr               Decimal   @default(0) @map("docket_fee_inr") @db.Decimal(12, 2)
+  odaSurchargeInr            Decimal   @default(0) @map("oda_surcharge_inr") @db.Decimal(12, 2)
+  oversizeThresholdCm        Int       @default(120) @map("oversize_threshold_cm")
+  oversizeFeeInr             Decimal   @default(0) @map("oversize_fee_inr") @db.Decimal(12, 2)
+  fragileHandlingFeeInr      Decimal   @default(0) @map("fragile_handling_fee_inr") @db.Decimal(12, 2)
+  criticalSecurityFeeInr     Decimal   @default(0) @map("critical_security_fee_inr") @db.Decimal(12, 2)
+  otpPodFeeInr               Decimal   @default(0) @map("otp_pod_fee_inr") @db.Decimal(12, 2)
+  insuranceAvailable         Boolean   @default(false) @map("insurance_available")
+  insuranceRatePct           Decimal   @default(1.00) @map("insurance_rate_pct") @db.Decimal(5, 2)
+  insuranceMinFeeInr         Decimal   @default(50.00) @map("insurance_min_fee_inr") @db.Decimal(12, 2)
+  maxInsuredValueInr         Decimal   @default(100000.00) @map("max_insured_value_inr") @db.Decimal(12, 2)
   updatedBy         String?    @map("updated_by") @db.Uuid
   updatedAt         DateTime   @updatedAt @map("updated_at")
 
@@ -334,6 +360,22 @@ model Shipment {
   bookedByStaffId      String?             @map("booked_by_staff_id") @db.Uuid
   counterPaymentMode   CounterPaymentMode? @map("counter_payment_mode")
   counterPaymentRef    String?             @map("counter_payment_ref")
+  hubBinLocation             String?                  @map("hub_bin_location")
+  pieceCount                 Int                      @default(1) @map("piece_count")
+  isFragile                  Boolean                  @default(false) @map("is_fragile")
+  isCritical                 Boolean                  @default(false) @map("is_critical")
+  isOdaPincode               Boolean                  @default(false) @map("is_oda_pincode")
+  deliveryVerificationMode   DeliveryVerificationMode @default(STANDARD) @map("delivery_verification_mode")
+  specialHandlingNotes       String?                  @map("special_handling_notes")
+  tamperEvidentSealNo        String?                  @map("tamper_evident_seal_no")
+  insuranceOpted             Boolean                  @default(false) @map("insurance_opted")
+  insuredValueInr            Decimal                  @default(0) @db.Decimal(12, 2) @map("insured_value_inr")
+  insuranceFeeInr            Decimal                  @default(0) @db.Decimal(12, 2) @map("insurance_fee_inr")
+  fuelSurchargeInr           Decimal                  @default(0) @db.Decimal(12, 2) @map("fuel_surcharge_inr")
+  docketFeeInr               Decimal                  @default(0) @db.Decimal(12, 2) @map("docket_fee_inr")
+  odaFeeInr                  Decimal                  @default(0) @db.Decimal(12, 2) @map("oda_fee_inr")
+  oversizeFeeInr             Decimal                  @default(0) @db.Decimal(12, 2) @map("oversize_fee_inr")
+  handlingSecurityFeeInr     Decimal                  @default(0) @db.Decimal(12, 2) @map("handling_security_fee_inr")
   createdAt            DateTime            @default(now()) @map("created_at")
   updatedAt            DateTime            @updatedAt @map("updated_at")
 
@@ -356,6 +398,7 @@ model Shipment {
   @@index([lastTrackedAt])
   @@index([codRemittanceId])
   @@index([bookingChannel, createdAt])
+  @@index([carrierId, canonicalStatus])
   @@map("shipments")
 }
 
