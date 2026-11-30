@@ -1,8 +1,10 @@
-import { Prisma, type CanonicalStatus, type TrackingSource } from '@prisma/client';
+import { Prisma, type BookingChannel, type CanonicalStatus, type TrackingSource } from '@prisma/client';
 import type { CarrierRegistry } from '../carriers/carrier.registry';
 import { env } from '../config/env';
 import { prisma } from '../db/prisma';
 import { getCacheRedisClient } from '../queues/redis';
+import { handlePartnerSplitOnDelivery, handlePartnerSplitOnRto } from './partnerSplit.service';
+import { emitPartnerWebhookBestEffort } from './partnerWebhook.service';
 import { resolveCarrierAdapter } from './rateComparison.service';
 import { evaluateStatusTransition, TERMINAL_STATUSES } from './trackingTransition';
 import { debitWallet, toPaise } from './wallet.service';
@@ -37,6 +39,8 @@ interface LockedShipmentForTracking {
   carrier_id: string;
   awb_number: string | null;
   canonical_status: CanonicalStatus;
+  booking_channel: BookingChannel;
+  external_order_id: string | null;
   customer_price_inr: Prisma.Decimal;
   cod_fee_inr: Prisma.Decimal | null;
   last_tracked_at: Date | null;
@@ -163,7 +167,7 @@ export async function processTrackingEvents(
     const outcome = await prisma.$transaction(async (tx) => {
       const lockedRows = await tx.$queryRaw<LockedShipmentForTracking[]>`
         SELECT id, order_number, user_id, carrier_id, awb_number, canonical_status,
-               customer_price_inr, cod_fee_inr, last_tracked_at
+               booking_channel, external_order_id, customer_price_inr, cod_fee_inr, last_tracked_at
         FROM shipments
         WHERE awb_number = ${awbNumber}
         FOR UPDATE
@@ -180,7 +184,8 @@ export async function processTrackingEvents(
           finalStatus: null,
           ndrTriggered: false,
           rtoDebitedInr: null,
-        } satisfies TrackingProcessResult;
+          webhookMeta: null,
+        };
       }
 
       const row = lockedRows[0];
@@ -190,6 +195,7 @@ export async function processTrackingEvents(
       let skippedDuplicates = 0;
       let ndrTriggered = false;
       let rtoDebitedInr: string | null = null;
+      let splitUpdatedStatus: string | null = null;
 
       let cachedCarrierConfig: Awaited<ReturnType<typeof tx.carrierConfig.findUnique>> | undefined;
       const getCarrierConfig = async () => {
@@ -295,9 +301,31 @@ export async function processTrackingEvents(
             });
           }
 
-          if (currentStatus === 'RTO_RECEIVED_AT_HUB') {
+          if (currentStatus === 'DELIVERED') {
+            const deliveredSplit = await handlePartnerSplitOnDelivery(tx, row.id);
+            if (deliveredSplit) {
+              splitUpdatedStatus = deliveredSplit.splitStatus;
+            }
+          }
+
+          if (currentStatus === 'RTO_INITIATED' || currentStatus === 'RTO_RECEIVED_AT_HUB') {
             const config = await getCarrierConfig();
-            if (config) {
+            const rtoPct = config ? config.rtoChargePct : 0;
+            const codSplitRto = await handlePartnerSplitOnRto(tx, {
+              shipmentId: row.id,
+              orderNumber: row.order_number,
+              userId: row.user_id,
+              awbNumber: row.awb_number,
+              customerPriceInr: row.customer_price_inr,
+              codFeeInr: row.cod_fee_inr,
+              rtoChargePct: rtoPct,
+            });
+            if (codSplitRto?.handledCodSplit) {
+              rtoDebitedInr = codSplitRto.recoveryInr;
+              if (codSplitRto.justCharged) {
+                splitUpdatedStatus = 'RTO_CHARGED';
+              }
+            } else if (currentStatus === 'RTO_RECEIVED_AT_HUB' && config) {
               rtoDebitedInr = await applyRtoDebitIfApplicable(
                 tx,
                 {
@@ -339,14 +367,80 @@ export async function processTrackingEvents(
         finalStatus: currentStatus,
         ndrTriggered,
         rtoDebitedInr,
-      } satisfies TrackingProcessResult;
+        webhookMeta:
+          currentStatus !== row.canonical_status && row.booking_channel === 'PARTNER_API'
+            ? {
+                vendorUserId: row.user_id,
+                externalOrderId: row.external_order_id,
+                splitUpdatedStatus,
+              }
+            : splitUpdatedStatus
+              ? {
+                  vendorUserId: row.user_id,
+                  externalOrderId: row.external_order_id,
+                  splitUpdatedStatus,
+                }
+              : null,
+      };
     });
 
     if (!outcome.ignoredUnknownAwb && outcome.insertedCount > 0) {
       await invalidateTrackingCache([outcome.orderNumber, outcome.awbNumber]);
     }
 
-    results.push(outcome);
+    if (outcome.webhookMeta && outcome.finalStatus) {
+      const eventType =
+        outcome.finalStatus === 'DELIVERED'
+          ? 'shipment.delivered'
+          : outcome.finalStatus === 'RTO_INITIATED' ||
+              outcome.finalStatus === 'RTO_RECEIVED_AT_HUB'
+            ? 'shipment.rto'
+            : outcome.finalStatus === 'CANCELLED'
+              ? 'shipment.cancelled'
+              : null;
+
+      if (eventType && outcome.shipmentId && outcome.orderNumber) {
+        await emitPartnerWebhookBestEffort({
+          vendorUserId: outcome.webhookMeta.vendorUserId,
+          eventType,
+          data: {
+            shipmentId: outcome.shipmentId,
+            externalOrderId: outcome.webhookMeta.externalOrderId,
+            orderNumber: outcome.orderNumber,
+            awbNumber: outcome.awbNumber,
+            canonicalStatus: outcome.finalStatus,
+            rtoDebitedInr: outcome.rtoDebitedInr,
+          },
+        });
+      }
+
+      if (outcome.webhookMeta.splitUpdatedStatus && outcome.shipmentId && outcome.orderNumber) {
+        await emitPartnerWebhookBestEffort({
+          vendorUserId: outcome.webhookMeta.vendorUserId,
+          eventType: 'settlement.split_updated',
+          data: {
+            shipmentId: outcome.shipmentId,
+            externalOrderId: outcome.webhookMeta.externalOrderId,
+            orderNumber: outcome.orderNumber,
+            awbNumber: outcome.awbNumber,
+            splitStatus: outcome.webhookMeta.splitUpdatedStatus,
+            rtoRecoveryChargedInr: outcome.rtoDebitedInr,
+          },
+        });
+      }
+    }
+
+    results.push({
+      awbNumber: outcome.awbNumber,
+      shipmentId: outcome.shipmentId,
+      orderNumber: outcome.orderNumber,
+      ignoredUnknownAwb: outcome.ignoredUnknownAwb,
+      insertedCount: outcome.insertedCount,
+      skippedDuplicates: outcome.skippedDuplicates,
+      finalStatus: outcome.finalStatus,
+      ndrTriggered: outcome.ndrTriggered,
+      rtoDebitedInr: outcome.rtoDebitedInr,
+    });
   }
 
   return results;

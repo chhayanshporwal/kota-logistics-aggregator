@@ -166,6 +166,7 @@ enum BookingChannel {
   PORTAL
   BULK_CSV
   HUB_COUNTER
+  PARTNER_API
 }
 
 enum CounterPaymentMode {
@@ -178,6 +179,42 @@ enum DeliveryVerificationMode {
   STANDARD
   OTP_VERIFIED
   SIGNATURE_PHOTO_POD
+}
+
+enum CheckoutSessionStatus {
+  OPEN
+  COMPLETED
+  EXPIRED
+  CANCELLED
+}
+
+enum CheckoutPaymentFlow {
+  PREPAID_SPLIT
+  COD_SPLIT
+  VENDOR_WALLET
+}
+
+enum PartnerSplitStatus {
+  PENDING_DELIVERY
+  SETTLED_VIA_PG_SPLIT
+  SETTLED_VIA_VENDOR_WALLET
+  READY_FOR_REMITTANCE
+  REMITTED
+  RTO_CHARGED
+  CANCELLED_REFUNDED
+}
+
+enum CarrierPayableStatus {
+  ACCRUED
+  NETTED_BY_CARRIER
+  SETTLED_TO_CARRIER
+  REVERSED
+}
+
+enum CarrierSettlementMode {
+  CARRIER_WALLET_AUTO
+  BANK_NEFT
+  COD_NETTED
 }
 
 // ── Models ─────────────────────────────────────────────
@@ -210,6 +247,12 @@ model User {
   claims                ShipmentClaim[]     @relation("ClaimUser")
   reviewedClaims        ShipmentClaim[]     @relation("ClaimReviewer")
   bulkBookingJobs       BulkBookingJob[]
+  vendorApiKeys         VendorApiKey[]
+  vendorWebhookConfig   VendorWebhookConfig?
+  partnerCheckoutSessions PartnerCheckoutSession[]
+  partnerPaymentSplits  PartnerPaymentSplit[]
+  carrierSettlementBatches CarrierSettlementBatch[]
+  webhookDeliveryLogs   WebhookDeliveryLog[]
 
   @@map("users")
 }
@@ -222,6 +265,7 @@ model VendorProfile {
   pan               String
   bankAccountEnc    String   @map("bank_account_enc")
   ifsc              String
+  pgLinkedAccountId String?  @map("pg_linked_account_id")
   pickupAddressJson Json     @map("pickup_address_json")
   kycDocsJson       Json?    @map("kyc_docs_json")
   verifiedBy        String?  @map("verified_by") @db.Uuid
@@ -246,11 +290,13 @@ model Carrier {
   createdAt       DateTime        @default(now()) @map("created_at")
   updatedAt       DateTime        @updatedAt @map("updated_at")
 
-  config       CarrierConfig?
-  rateCards    RateCard[]
-  shipments    Shipment[]
-  hubManifests HubManifest[]
-  claims       ShipmentClaim[]
+  config                   CarrierConfig?
+  rateCards                RateCard[]
+  shipments                Shipment[]
+  hubManifests             HubManifest[]
+  claims                   ShipmentClaim[]
+  partnerPaymentSplits     PartnerPaymentSplit[]
+  carrierSettlementBatches CarrierSettlementBatch[]
 
   @@map("carriers")
 }
@@ -360,6 +406,8 @@ model Shipment {
   bookedByStaffId      String?             @map("booked_by_staff_id") @db.Uuid
   counterPaymentMode   CounterPaymentMode? @map("counter_payment_mode")
   counterPaymentRef    String?             @map("counter_payment_ref")
+  externalOrderId      String?             @map("external_order_id")
+  pickupAddressJson    Json?               @map("pickup_address_json")
   hubBinLocation             String?                  @map("hub_bin_location")
   pieceCount                 Int                      @default(1) @map("piece_count")
   isFragile                  Boolean                  @default(false) @map("is_fragile")
@@ -388,9 +436,11 @@ model Shipment {
   trackingEvents    TrackingEvent[]
   ndrCases          NdrCase[]
   manifests         ManifestShipment[]
-  weightDiscrepancy WeightDiscrepancy?
-  gstInvoice        GstInvoice?
-  claim             ShipmentClaim?
+  weightDiscrepancy      WeightDiscrepancy?
+  gstInvoice             GstInvoice?
+  claim                  ShipmentClaim?
+  partnerCheckoutSession PartnerCheckoutSession?
+  partnerPaymentSplit    PartnerPaymentSplit?
 
   @@unique([userId, idempotencyKey])
   @@index([awbNumber])
@@ -399,6 +449,7 @@ model Shipment {
   @@index([codRemittanceId])
   @@index([bookingChannel, createdAt])
   @@index([carrierId, canonicalStatus])
+  @@index([userId, externalOrderId])
   @@map("shipments")
 }
 
@@ -680,4 +731,156 @@ model BulkBookingRow {
   @@unique([jobId, rowIndex])
   @@index([jobId, status])
   @@map("bulk_booking_rows")
+}
+
+// ── Slice 8B: Partner API, Hosted Checkout & 4-Way Settlement ─────────────
+
+model VendorApiKey {
+  id           String    @id @default(uuid()) @db.Uuid
+  vendorUserId String    @map("vendor_user_id") @db.Uuid
+  name         String
+  keyPrefix    String    @map("key_prefix")
+  keyHash      String    @unique @map("key_hash")
+  isActive     Boolean   @default(true) @map("is_active")
+  lastUsedAt   DateTime? @map("last_used_at")
+  revokedAt    DateTime? @map("revoked_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  vendor User @relation(fields: [vendorUserId], references: [id])
+
+  @@index([vendorUserId, isActive])
+  @@map("vendor_api_keys")
+}
+
+model VendorWebhookConfig {
+  id                       String   @id @default(uuid()) @db.Uuid
+  vendorUserId             String   @unique @map("vendor_user_id") @db.Uuid
+  webhookUrl               String   @map("webhook_url")
+  signingSecretEnc         String   @map("signing_secret_enc") @db.Text
+  isActive                 Boolean  @default(true) @map("is_active")
+  defaultPickupAddressJson Json?    @map("default_pickup_address_json")
+  updatedAt                DateTime @updatedAt @map("updated_at")
+
+  vendor User @relation(fields: [vendorUserId], references: [id])
+
+  @@map("vendor_webhook_configs")
+}
+
+model PartnerCheckoutSession {
+  id                         String                   @id @default(uuid()) @db.Uuid
+  sessionToken               String                   @unique @map("session_token")
+  vendorUserId               String                   @map("vendor_user_id") @db.Uuid
+  externalOrderId            String                   @map("external_order_id")
+  itemsSummary               String                   @map("items_summary") @db.Text
+  goodsAmountInr             Decimal                  @map("goods_amount_inr") @db.Decimal(12, 2)
+  pickupAddressJson          Json                     @map("pickup_address_json")
+  customerAddressJson        Json                     @map("customer_address_json")
+  deadWeightKg               Decimal                  @map("dead_weight_kg") @db.Decimal(10, 3)
+  lengthCm                   Decimal?                 @map("length_cm") @db.Decimal(10, 2)
+  widthCm                    Decimal?                 @map("width_cm") @db.Decimal(10, 2)
+  heightCm                   Decimal?                 @map("height_cm") @db.Decimal(10, 2)
+  pieceCount                 Int                      @default(1) @map("piece_count")
+  declaredValueInr           Decimal                  @map("declared_value_inr") @db.Decimal(12, 2)
+  isFragile                  Boolean                  @default(false) @map("is_fragile")
+  isCritical                 Boolean                  @default(false) @map("is_critical")
+  isOdaPincode               Boolean                  @default(false) @map("is_oda_pincode")
+  deliveryVerificationMode   DeliveryVerificationMode @default(STANDARD) @map("delivery_verification_mode")
+  insuranceOpted             Boolean                  @default(false) @map("insurance_opted")
+  allowCustomerOptionChanges Boolean                  @default(true) @map("allow_customer_option_changes")
+  allowPrepaid               Boolean                  @default(true) @map("allow_prepaid")
+  allowCod                   Boolean                  @default(true) @map("allow_cod")
+  billingMode                CheckoutPaymentFlow      @default(PREPAID_SPLIT) @map("billing_mode")
+  returnUrl                  String?                  @map("return_url")
+  cancelUrl                  String?                  @map("cancel_url")
+  status                     CheckoutSessionStatus    @default(OPEN)
+  shipmentId                 String?                  @unique @map("shipment_id") @db.Uuid
+  expiresAt                  DateTime                 @map("expires_at")
+  completedAt                DateTime?                @map("completed_at")
+  createdAt                  DateTime                 @default(now()) @map("created_at")
+
+  vendor   User                 @relation(fields: [vendorUserId], references: [id])
+  shipment Shipment?            @relation(fields: [shipmentId], references: [id])
+  split    PartnerPaymentSplit?
+
+  @@unique([vendorUserId, externalOrderId])
+  @@index([status, expiresAt])
+  @@map("partner_checkout_sessions")
+}
+
+model CarrierSettlementBatch {
+  id                     String                @id @default(uuid()) @db.Uuid
+  batchCode              String                @unique @map("batch_code")
+  carrierId              String                @map("carrier_id") @db.Uuid
+  settlementMode         CarrierSettlementMode @map("settlement_mode")
+  shipmentCount          Int                   @map("shipment_count")
+  totalCarrierPayableInr Decimal               @map("total_carrier_payable_inr") @db.Decimal(12, 2)
+  paymentReference       String                @map("payment_reference")
+  settledByAdminId       String                @map("settled_by_admin_id") @db.Uuid
+  settledAt              DateTime              @map("settled_at")
+  createdAt              DateTime              @default(now()) @map("created_at")
+
+  carrier        Carrier               @relation(fields: [carrierId], references: [id])
+  settledByAdmin User                  @relation(fields: [settledByAdminId], references: [id])
+  splits         PartnerPaymentSplit[]
+
+  @@index([carrierId, createdAt])
+  @@map("carrier_settlement_batches")
+}
+
+model PartnerPaymentSplit {
+  id                       String               @id @default(uuid()) @db.Uuid
+  shipmentId               String               @unique @map("shipment_id") @db.Uuid
+  vendorUserId             String               @map("vendor_user_id") @db.Uuid
+  carrierId                String               @map("carrier_id") @db.Uuid
+  checkoutSessionId        String?              @unique @map("checkout_session_id") @db.Uuid
+  paymentFlow              CheckoutPaymentFlow  @map("payment_flow")
+  splitStatus              PartnerSplitStatus   @map("split_status")
+  carrierPayableStatus     CarrierPayableStatus @default(ACCRUED) @map("carrier_payable_status")
+  goodsAmountInr           Decimal              @map("goods_amount_inr") @db.Decimal(12, 2)
+  deliveryFeeInr           Decimal              @map("delivery_fee_inr") @db.Decimal(12, 2)
+  totalCollectedInr        Decimal              @map("total_collected_inr") @db.Decimal(12, 2)
+  carrierShareInr          Decimal              @map("carrier_share_inr") @db.Decimal(12, 2)
+  gstReserveInr            Decimal              @map("gst_reserve_inr") @db.Decimal(12, 2)
+  mcaNetMarginInr          Decimal              @map("mca_net_margin_inr") @db.Decimal(12, 2)
+  vendorNetPayableInr      Decimal              @map("vendor_net_payable_inr") @db.Decimal(12, 2)
+  rtoRecoveryChargedInr    Decimal              @default(0) @map("rto_recovery_charged_inr") @db.Decimal(12, 2)
+  pgPaymentId              String?              @map("pg_payment_id")
+  pgVendorTransferRef      String?              @map("pg_vendor_transfer_ref")
+  pgPlatformTransferRef    String?              @map("pg_platform_transfer_ref")
+  vendorSettledAt          DateTime?            @map("vendor_settled_at")
+  carrierSettledAt         DateTime?            @map("carrier_settled_at")
+  carrierSettlementRef     String?              @map("carrier_settlement_ref")
+  carrierSettlementBatchId String?              @map("carrier_settlement_batch_id") @db.Uuid
+  createdAt                DateTime             @default(now()) @map("created_at")
+  updatedAt                DateTime             @updatedAt @map("updated_at")
+
+  shipment               Shipment                @relation(fields: [shipmentId], references: [id])
+  vendor                 User                    @relation(fields: [vendorUserId], references: [id])
+  carrier                Carrier                 @relation(fields: [carrierId], references: [id])
+  checkoutSession        PartnerCheckoutSession? @relation(fields: [checkoutSessionId], references: [id])
+  carrierSettlementBatch CarrierSettlementBatch? @relation(fields: [carrierSettlementBatchId], references: [id])
+
+  @@index([vendorUserId, createdAt])
+  @@index([carrierId, carrierPayableStatus])
+  @@map("partner_payment_splits")
+}
+
+model WebhookDeliveryLog {
+  id           String    @id @default(uuid()) @db.Uuid
+  vendorUserId String    @map("vendor_user_id") @db.Uuid
+  eventId      String    @unique @map("event_id")
+  eventType    String    @map("event_type")
+  targetUrl    String    @map("target_url")
+  payloadJson  Json      @map("payload_json")
+  statusCode   Int?      @map("status_code")
+  responseBody String?   @map("response_body") @db.Text
+  attemptCount Int       @default(1) @map("attempt_count")
+  deliveredAt  DateTime? @map("delivered_at")
+  failedAt     DateTime? @map("failed_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  vendor User @relation(fields: [vendorUserId], references: [id])
+
+  @@index([vendorUserId, createdAt])
+  @@map("webhook_delivery_logs")
 }

@@ -589,11 +589,19 @@ export function InwardScanTab({ onNavigateToManifests }: InwardScanTabProps) {
                       <p className="text-muted-foreground">
                         {item.carrierName} ({item.serviceType}) • {item.fulfillmentMode}
                       </p>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {item.bookingChannel === 'PARTNER_API' && (
+                          <Badge variant="default">PARTNER PICKUP</Badge>
+                        )}
+                        {item.externalOrderId && (
+                          <Badge variant="outline">Ext: {item.externalOrderId}</Badge>
+                        )}
+                      </div>
                     </div>
                     <Badge variant="outline">{item.canonicalStatus}</Badge>
                   </div>
                   <p className="text-muted-foreground">
-                    {item.senderName} → {item.receiverName} ({item.destCity} - {item.destPincode}) •{' '}
+                    {item.pickupAddress?.line1 ?? item.senderName} ({item.pickupAddress?.pincode ?? item.originPincode}) → {item.receiverName} ({item.destCity} - {item.destPincode}) •{' '}
                     {item.chargeableWeightKg} kg
                   </p>
                   <div className="flex flex-wrap gap-1">
@@ -643,6 +651,9 @@ export function InwardScanTab({ onNavigateToManifests }: InwardScanTabProps) {
                           {item.awbNumber ?? item.orderNumber}
                         </p>
                         <p className="text-[11px] text-muted-foreground">{item.orderNumber}</p>
+                        {item.externalOrderId && (
+                          <p className="text-[11px] text-primary">Ext: {item.externalOrderId}</p>
+                        )}
                       </TableCell>
                       <TableCell className="text-xs">
                         <p className="font-medium text-foreground">
@@ -651,11 +662,22 @@ export function InwardScanTab({ onNavigateToManifests }: InwardScanTabProps) {
                         <p className="text-[11px] text-muted-foreground">
                           {item.fulfillmentMode} • {item.canonicalStatus}
                         </p>
+                        {item.bookingChannel === 'PARTNER_API' && (
+                          <Badge variant="default" className="mt-1">
+                            PARTNER PICKUP
+                          </Badge>
+                        )}
                       </TableCell>
                       <TableCell className="text-xs">
                         <p className="text-foreground">
                           {item.senderName} ({item.senderPhone})
                         </p>
+                        {item.pickupAddress && (
+                          <p className="text-[11px] text-muted-foreground">
+                            Pickup: {item.pickupAddress.line1}, {item.pickupAddress.city} -{' '}
+                            {item.pickupAddress.pincode}
+                          </p>
+                        )}
                         <p className="text-muted-foreground">
                           → {item.receiverName} ({item.destCity} - {item.destPincode})
                         </p>

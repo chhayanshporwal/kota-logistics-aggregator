@@ -1,5 +1,5 @@
 import { randomBytes } from 'crypto';
-import { Prisma, type CanonicalStatus, type UserRole } from '@prisma/client';
+import { Prisma, type BookingChannel, type CanonicalStatus, type UserRole } from '@prisma/client';
 import type {
   AddressInfo,
   HubManifestDto,
@@ -15,6 +15,7 @@ import type { CarrierRegistry } from '../carriers/carrier.registry';
 import { prisma } from '../db/prisma';
 import { createStorageAdapter, type IStorageAdapter } from '../storage/storage.adapter';
 import { HubError } from './hub.service';
+import { emitPartnerWebhookBestEffort } from './partnerWebhook.service';
 import { resolveCarrierAdapter, type CarrierWithConfig } from './rateComparison.service';
 import { serializeShipment } from './shipment.service';
 import { invalidateTrackingCache } from './tracking.service';
@@ -504,8 +505,11 @@ async function generateAndStoreManifestPdf(
 interface LockedShipmentForManifest {
   id: string;
   order_number: string;
+  user_id: string;
   carrier_id: string;
   awb_number: string | null;
+  booking_channel: BookingChannel;
+  external_order_id: string | null;
   payment_mode: 'PREPAID' | 'COD';
   cod_amount: Prisma.Decimal | null;
   dest_json: Prisma.JsonValue;
@@ -549,9 +553,9 @@ export async function createHubManifest(
       }
 
       const lockedRows = await tx.$queryRaw<LockedShipmentForManifest[]>`
-        SELECT id, order_number, carrier_id, awb_number, payment_mode, cod_amount,
-               dest_json, actual_hub_weight_kg, chargeable_weight_kg, canonical_status,
-               hub_bin_location, piece_count, is_fragile, is_critical,
+        SELECT id, order_number, user_id, carrier_id, awb_number, booking_channel, external_order_id,
+               payment_mode, cod_amount, dest_json, actual_hub_weight_kg, chargeable_weight_kg,
+               canonical_status, hub_bin_location, piece_count, is_fragile, is_critical,
                insurance_opted, tamper_evident_seal_no
         FROM shipments
         WHERE id = ANY(${uniqueIds}::uuid[])
@@ -692,6 +696,18 @@ export async function createHubManifest(
         r.awb_number ? [r.order_number, r.awb_number] : [r.order_number],
       );
 
+      const partnerHandoverEvents = lockedRows
+        .filter((r) => r.booking_channel === 'PARTNER_API')
+        .map((r) => ({
+          vendorUserId: r.user_id,
+          shipmentId: r.id,
+          externalOrderId: r.external_order_id,
+          orderNumber: r.order_number,
+          awbNumber: r.awb_number,
+          manifestCode,
+          pickupToken: pickupRes.pickupToken ?? null,
+        }));
+
       return {
         createdManifest,
         pdfInput: {
@@ -704,23 +720,23 @@ export async function createHubManifest(
           items: pdfItems,
         },
         cacheIdentifiers,
+        partnerHandoverEvents,
       };
     },
     { maxWait: 5000, timeout: 15000 },
   );
 
   // Render & upload multi-page A4 PDF outside the DB transaction so CPU/IO work never holds PG row locks
+  let finalManifest = txOutcome.createdManifest;
   try {
     const { storageKey } = await generateAndStoreManifestPdf(txOutcome.pdfInput, storage);
     uploadedPdfKey = storageKey;
     if (storageKey !== txOutcome.createdManifest.manifestPdfUrl) {
-      const reconciled = await prisma.hubManifest.update({
+      finalManifest = await prisma.hubManifest.update({
         where: { id: txOutcome.createdManifest.id },
         data: { manifestPdfUrl: storageKey },
         include: { carrier: { select: { code: true, name: true } } },
       });
-      await invalidateTrackingCache(txOutcome.cacheIdentifiers);
-      return serializeManifest(reconciled);
     }
   } catch (err) {
     if (uploadedPdfKey) {
@@ -730,7 +746,22 @@ export async function createHubManifest(
   }
 
   await invalidateTrackingCache(txOutcome.cacheIdentifiers);
-  return serializeManifest(txOutcome.createdManifest);
+  for (const ev of txOutcome.partnerHandoverEvents) {
+    await emitPartnerWebhookBestEffort({
+      vendorUserId: ev.vendorUserId,
+      eventType: 'shipment.handed_over',
+      data: {
+        shipmentId: ev.shipmentId,
+        externalOrderId: ev.externalOrderId,
+        orderNumber: ev.orderNumber,
+        awbNumber: ev.awbNumber,
+        manifestCode: ev.manifestCode,
+        pickupToken: ev.pickupToken,
+        canonicalStatus: 'HANDED_OVER_TO_CARRIER',
+      },
+    });
+  }
+  return serializeManifest(finalManifest);
 }
 
 export async function getHubManifestPdf(

@@ -24,6 +24,7 @@ import {
   getShipmentInvoicePdfForActor,
   InvoiceError,
 } from '../services/invoice.service';
+import { PartnerSplitError } from '../services/partnerSplit.service';
 import {
   createReversePickupBooking,
   reverseReturnSchema,
@@ -44,7 +45,8 @@ function handleServiceError(res: Response, err: unknown): boolean {
     err instanceof ShipmentError ||
     err instanceof WalletError ||
     err instanceof InvoiceError ||
-    err instanceof BulkBookingError
+    err instanceof BulkBookingError ||
+    err instanceof PartnerSplitError
   ) {
     const body: Record<string, unknown> = { error: err.message, code: err.code };
     if (err instanceof ShipmentError && err.details !== undefined) {

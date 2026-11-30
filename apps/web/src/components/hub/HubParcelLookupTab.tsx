@@ -312,6 +312,9 @@ export function HubParcelLookupTab() {
                         {p.awbNumber ?? p.orderNumber}
                       </p>
                       <p className="text-[11px] text-muted-foreground">{p.orderNumber}</p>
+                      {p.externalOrderId && (
+                        <p className="text-[11px] text-primary">Ext: {p.externalOrderId}</p>
+                      )}
                     </TableCell>
                     <TableCell className="text-xs">
                       <p className="font-medium text-foreground">
@@ -320,11 +323,21 @@ export function HubParcelLookupTab() {
                       <p className="text-[11px] text-muted-foreground">
                         {p.fulfillmentMode} • {p.bookingChannel}
                       </p>
+                      {p.bookingChannel === 'PARTNER_API' && (
+                        <Badge variant="default" className="mt-1">
+                          PARTNER PICKUP
+                        </Badge>
+                      )}
                     </TableCell>
                     <TableCell className="text-xs">
                       <p className="text-foreground">
                         {p.senderName} ({p.senderPhone})
                       </p>
+                      {p.pickupAddress && (
+                        <p className="text-[11px] text-muted-foreground">
+                          Pickup: {p.pickupAddress.line1}, {p.pickupAddress.pincode}
+                        </p>
+                      )}
                       <p className="text-muted-foreground">
                         → {p.receiverName} ({p.destCity} - {p.destPincode})
                       </p>

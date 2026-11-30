@@ -34,6 +34,7 @@ import {
   type AuthUser,
 } from '@/lib/api';
 import { AdminHeader } from '@/components/admin/carriers/AdminHeader';
+import { PartnerSplitsTab } from '@/components/admin/remittances/PartnerSplitsTab';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
@@ -66,6 +67,7 @@ export default function AdminRemittancesPage() {
 
   const [previews, setPreviews] = useState<CodRemittancePreviewDto[]>([]);
   const [remittances, setRemittances] = useState<CodRemittanceDto[]>([]);
+  const [activeSection, setActiveSection] = useState<'remittances' | 'splits'>('remittances');
   const [statusFilter, setStatusFilter] = useState<RemittanceStatus | ''>('');
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -271,6 +273,44 @@ export default function AdminRemittancesPage() {
             Refresh
           </Button>
         </div>
+
+        <div
+          role="tablist"
+          aria-label="Remittance and Split Ledger sections"
+          className="flex border-b border-border"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSection === 'remittances'}
+            onClick={() => setActiveSection('remittances')}
+            className={`border-b-2 px-4 py-2 text-xs font-medium transition-colors ${
+              activeSection === 'remittances'
+                ? 'border-primary text-primary'
+                : 'border-transparent text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            Vendor COD Remittances
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSection === 'splits'}
+            onClick={() => setActiveSection('splits')}
+            className={`border-b-2 px-4 py-2 text-xs font-medium transition-colors ${
+              activeSection === 'splits'
+                ? 'border-primary text-primary'
+                : 'border-transparent text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            Partner Splits &amp; Carrier Payables
+          </button>
+        </div>
+
+        {activeSection === 'splits' ? (
+          <PartnerSplitsTab />
+        ) : (
+          <>
 
         {bannerMessage && (
           <div
@@ -639,6 +679,8 @@ export default function AdminRemittancesPage() {
                 </>
               )}
             </section>
+          </>
+        )}
           </>
         )}
       </main>

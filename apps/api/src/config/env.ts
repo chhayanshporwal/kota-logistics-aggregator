@@ -54,6 +54,14 @@ export const env = {
   get kotaHubPincode(): string {
     return process.env.KOTA_HUB_PINCODE || '324005';
   },
+  get allowedOriginPincodePrefixes(): string[] {
+    const raw = process.env.ALLOWED_ORIGIN_PINCODE_PREFIXES || '324';
+    const parsed = raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    return parsed.length > 0 ? parsed : ['324'];
+  },
   get storageProvider(): string {
     return process.env.STORAGE_PROVIDER || 'local';
   },

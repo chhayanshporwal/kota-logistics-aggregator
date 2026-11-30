@@ -29,6 +29,7 @@ import {
   type CarrierWithConfigAndCards,
 } from './rateComparison.service';
 import { serializeShipment } from './shipment.service';
+import { emitPartnerWebhookBestEffort } from './partnerWebhook.service';
 import { invalidateTrackingCache } from './tracking.service';
 import { getWalletSummary, holdWalletAmount, toPaise } from './wallet.service';
 
@@ -326,6 +327,23 @@ export async function scanParcelInward(
   });
 
   await invalidateTrackingCache([outcome.shipment.orderNumber, outcome.shipment.awbNumber]);
+
+  if (outcome.shipment.bookingChannel === 'PARTNER_API') {
+    await emitPartnerWebhookBestEffort({
+      vendorUserId: outcome.shipment.userId,
+      eventType: 'shipment.received_at_hub',
+      data: {
+        shipmentId: outcome.shipment.id,
+        externalOrderId: outcome.shipment.externalOrderId ?? null,
+        orderNumber: outcome.shipment.orderNumber,
+        awbNumber: outcome.shipment.awbNumber,
+        canonicalStatus: outcome.shipment.canonicalStatus,
+        actualHubWeightKg: outcome.shipment.actualHubWeightKg,
+        hubBinLocation: outcome.shipment.hubBinLocation ?? null,
+      },
+    });
+  }
+
   return outcome;
 }
 
@@ -356,6 +374,7 @@ async function findMatchingShipmentIdsBySearch(term: string): Promise<string[]> 
     LEFT JOIN hub_manifests hm ON hm.id = ms.manifest_id
     WHERE s.order_number ILIKE ${pattern}
        OR COALESCE(s.awb_number, '') ILIKE ${pattern}
+       OR COALESCE(s.external_order_id, '') ILIKE ${pattern}
        OR COALESCE(s.hub_bin_location, '') ILIKE ${pattern}
        OR COALESCE(s.origin_json->>'name', '') ILIKE ${pattern}
        OR COALESCE(s.origin_json->>'phone', '') ILIKE ${pattern}
@@ -416,6 +435,8 @@ export async function listHubPendingInward(query: {
       insuranceOpted: true,
       hubBinLocation: true,
       bookingChannel: true,
+      externalOrderId: true,
+      pickupAddressJson: true,
       createdAt: true,
     },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -424,6 +445,7 @@ export async function listHubPendingInward(query: {
 
   const items: HubPendingInwardItemDto[] = rows.map((s) => {
     const origin = s.originJson as unknown as AddressInfo;
+    const pickup = (s.pickupAddressJson as unknown as AddressInfo | null) ?? origin;
     const dest = s.destJson as unknown as AddressInfo;
     return {
       id: s.id,
@@ -457,6 +479,8 @@ export async function listHubPendingInward(query: {
       insuranceOpted: s.insuranceOpted,
       hubBinLocation: s.hubBinLocation,
       bookingChannel: s.bookingChannel,
+      externalOrderId: s.externalOrderId,
+      pickupAddress: pickup,
       createdAt: s.createdAt.toISOString(),
     };
   });
@@ -581,7 +605,9 @@ export async function listHubParcels(query: {
         paymentMode: true,
         canonicalStatus: true,
         bookingChannel: true,
+        externalOrderId: true,
         originJson: true,
+        pickupAddressJson: true,
         destJson: true,
         declaredWeightKg: true,
         chargeableWeightKg: true,
@@ -610,6 +636,7 @@ export async function listHubParcels(query: {
 
   const parcels: HubParcelSearchItemDto[] = rows.map((s) => {
     const origin = s.originJson as unknown as AddressInfo;
+    const pickup = (s.pickupAddressJson as unknown as AddressInfo | null) ?? origin;
     const dest = s.destJson as unknown as AddressInfo;
     return {
       id: s.id,
@@ -623,6 +650,8 @@ export async function listHubParcels(query: {
       paymentMode: s.paymentMode,
       canonicalStatus: s.canonicalStatus,
       bookingChannel: s.bookingChannel,
+      externalOrderId: s.externalOrderId,
+      pickupAddress: pickup,
       senderName: origin.name ?? '—',
       senderPhone: origin.phone ?? '—',
       originCity: origin.city ?? '—',
@@ -678,12 +707,14 @@ export async function getHubParcelOperationalDetail(
       paymentMode: true,
       canonicalStatus: true,
       bookingChannel: true,
+      externalOrderId: true,
       routingCode: true,
       passThroughEdd: true,
       ewayBillNo: true,
       labelUrl: true,
       carrier: { select: { id: true, code: true, name: true } },
       originJson: true,
+      pickupAddressJson: true,
       destJson: true,
       declaredWeightKg: true,
       chargeableWeightKg: true,
@@ -745,6 +776,8 @@ export async function getHubParcelOperationalDetail(
       carrier: s.carrier,
       origin: s.originJson as unknown as AddressInfo,
       destination: s.destJson as unknown as AddressInfo,
+      externalOrderId: s.externalOrderId,
+      pickupAddress: (s.pickupAddressJson as unknown as AddressInfo | null) ?? (s.originJson as unknown as AddressInfo),
       declaredWeightKg: Number(s.declaredWeightKg).toFixed(3),
       chargeableWeightKg: Number(s.chargeableWeightKg).toFixed(3),
       actualHubWeightKg: s.actualHubWeightKg ? Number(s.actualHubWeightKg).toFixed(3) : null,

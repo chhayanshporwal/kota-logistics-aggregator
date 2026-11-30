@@ -21,6 +21,11 @@ import {
   BookingChannel,
   CounterPaymentMode,
   DeliveryVerificationMode,
+  CheckoutSessionStatus,
+  CheckoutPaymentFlow,
+  PartnerSplitStatus,
+  CarrierPayableStatus,
+  CarrierSettlementMode,
 } from '@prisma/client';
 
 describe('Prisma Schema Validation', () => {
@@ -133,13 +138,49 @@ describe('Prisma Schema Validation', () => {
       'FAILED',
     ]);
     expect(Object.values(BulkRowStatus)).toEqual(['PENDING', 'BOOKED', 'FAILED']);
-    expect(Object.values(BookingChannel)).toEqual(['PORTAL', 'BULK_CSV', 'HUB_COUNTER']);
+    expect(Object.values(BookingChannel)).toEqual([
+      'PORTAL',
+      'BULK_CSV',
+      'HUB_COUNTER',
+      'PARTNER_API',
+    ]);
     expect(Object.values(CounterPaymentMode)).toEqual(['CASH', 'UPI', 'CARD']);
+    expect(Object.values(CheckoutSessionStatus)).toEqual([
+      'OPEN',
+      'COMPLETED',
+      'EXPIRED',
+      'CANCELLED',
+    ]);
+    expect(Object.values(CheckoutPaymentFlow)).toEqual([
+      'PREPAID_SPLIT',
+      'COD_SPLIT',
+      'VENDOR_WALLET',
+    ]);
+    expect(Object.values(PartnerSplitStatus)).toEqual([
+      'PENDING_DELIVERY',
+      'SETTLED_VIA_PG_SPLIT',
+      'SETTLED_VIA_VENDOR_WALLET',
+      'READY_FOR_REMITTANCE',
+      'REMITTED',
+      'RTO_CHARGED',
+      'CANCELLED_REFUNDED',
+    ]);
+    expect(Object.values(CarrierPayableStatus)).toEqual([
+      'ACCRUED',
+      'NETTED_BY_CARRIER',
+      'SETTLED_TO_CARRIER',
+      'REVERSED',
+    ]);
+    expect(Object.values(CarrierSettlementMode)).toEqual([
+      'CARRIER_WALLET_AUTO',
+      'BANK_NEFT',
+      'COD_NETTED',
+    ]);
   });
 
   // ── Model existence ──────────────────────────────────
 
-  it('exposes all 20 data models (M1-M3 + GstInvoice, ShipmentClaim, BulkBookingJob, BulkBookingRow)', () => {
+  it('exposes all 26 data models (M1-M4 + Partner API, Hosted Checkout & 4-Way Split Settlement)', () => {
     const expected = [
       'User',
       'VendorProfile',
@@ -161,6 +202,12 @@ describe('Prisma Schema Validation', () => {
       'ShipmentClaim',
       'BulkBookingJob',
       'BulkBookingRow',
+      'VendorApiKey',
+      'VendorWebhookConfig',
+      'PartnerCheckoutSession',
+      'CarrierSettlementBatch',
+      'PartnerPaymentSplit',
+      'WebhookDeliveryLog',
     ];
     const models = Object.values(Prisma.ModelName);
     for (const name of expected) {

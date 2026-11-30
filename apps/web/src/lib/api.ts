@@ -1,24 +1,34 @@
 import type {
   AdminAnalyticsOverviewDto,
+  AdminPartnerSplitsResponseDto,
   AdminShipmentDetailDto,
   AdminShipmentListResponseDto,
   AdminShipmentWindow,
   AnalyticsWindow,
+  AddressInfo,
   BookingChannel,
   BulkBookingJobDetailDto,
   BulkBookingJobDto,
   BulkBookingJobListResponseDto,
   CanonicalStatus,
   CarrierCodSettlementImportResultDto,
+  CarrierPayableStatus,
   CarrierSegment,
+  CarrierSettlementBatchDto,
+  CarrierSettlementMode,
+  CheckoutPaymentFlow,
+  CheckoutSessionCreatedDto,
   ClaimReason,
   ClaimStatus,
   CodRemittanceDto,
   CodRemittanceListResponseDto,
   CodRemittancePreviewDto,
+  ConfirmCheckoutRequestDto,
+  ConfirmCheckoutResponseDto,
   CounterPaymentMode,
   CreateShipmentRequestDto,
   CreateShipmentResponseDto,
+  DeliveryVerificationMode,
   DiscrepancyStatus,
   GstInvoiceListResponseDto,
   HubCounterBookingsResponseDto,
@@ -38,6 +48,8 @@ import type {
   PaymentInitiateResponseDto,
   PaymentMode,
   PayoutMethod,
+  PublicCheckoutRatesResponseDto,
+  PublicCheckoutSessionDto,
   RateCompareRequestDto,
   RateCompareResponseDto,
   RateZone,
@@ -50,6 +62,9 @@ import type {
   ShipmentDto,
   ShipmentListResponseDto,
   UserRole,
+  VendorApiKeyDto,
+  VendorIntegrationsOverviewDto,
+  VendorPartnerSplitsResponseDto,
   WalletDto,
   WalletLedgerResponseDto,
   WalletSummaryResponseDto,
@@ -1192,4 +1207,196 @@ export async function cancelHubCounterBooking(
       body: JSON.stringify({ reason }),
     },
   );
+}
+
+// ── Slice 8B: Public Hosted Checkout, Vendor Integrations & 4-Way Settlements ─
+
+export async function fetchPublicCheckoutSession(
+  token: string,
+): Promise<{ session: PublicCheckoutSessionDto }> {
+  const res = await fetch(`${API_BASE_URL}/api/v1/checkout/${encodeURIComponent(token)}`, {
+    method: 'GET',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  return (await res.json()) as { session: PublicCheckoutSessionDto };
+}
+
+export async function fetchPublicCheckoutRates(
+  token: string,
+  payload: {
+    paymentMode?: PaymentMode;
+    isFragile?: boolean;
+    isCritical?: boolean;
+    isOdaPincode?: boolean;
+    deliveryVerificationMode?: DeliveryVerificationMode;
+    insuranceOpted?: boolean;
+  },
+): Promise<PublicCheckoutRatesResponseDto> {
+  const res = await fetch(`${API_BASE_URL}/api/v1/checkout/${encodeURIComponent(token)}/rates`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  return (await res.json()) as PublicCheckoutRatesResponseDto;
+}
+
+export async function confirmPublicCheckoutSessionApi(
+  token: string,
+  payload: ConfirmCheckoutRequestDto,
+): Promise<ConfirmCheckoutResponseDto> {
+  const res = await fetch(`${API_BASE_URL}/api/v1/checkout/${encodeURIComponent(token)}/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  return (await res.json()) as ConfirmCheckoutResponseDto;
+}
+
+export async function fetchVendorIntegrations(): Promise<VendorIntegrationsOverviewDto> {
+  return apiFetch<VendorIntegrationsOverviewDto>('/api/v1/vendor/integrations');
+}
+
+export async function createVendorApiKeyApi(
+  name: string,
+): Promise<{ apiKey: VendorApiKeyDto; rawKey: string }> {
+  return apiFetch<{ apiKey: VendorApiKeyDto; rawKey: string }>(
+    '/api/v1/vendor/integrations/keys',
+    {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    },
+  );
+}
+
+export async function revokeVendorApiKeyApi(
+  id: string,
+): Promise<{ revoked: true; id: string }> {
+  return apiFetch<{ revoked: true; id: string }>(
+    `/api/v1/vendor/integrations/keys/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export async function updateVendorWebhookApi(payload: {
+  webhookUrl: string;
+  isActive: boolean;
+  rotateSecret?: boolean;
+  pgLinkedAccountId?: string;
+  defaultPickupAddress?: AddressInfo;
+}): Promise<{
+  webhookConfig: VendorIntegrationsOverviewDto['webhookConfig'];
+  revealedSecret: string | null;
+}> {
+  return apiFetch<{
+    webhookConfig: VendorIntegrationsOverviewDto['webhookConfig'];
+    revealedSecret: string | null;
+  }>('/api/v1/vendor/integrations/webhook', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchVendorPartnerSplits(
+  page = 1,
+  limit = 20,
+): Promise<VendorPartnerSplitsResponseDto> {
+  return apiFetch<VendorPartnerSplitsResponseDto>(
+    `/api/v1/vendor/integrations/splits?page=${page}&limit=${limit}`,
+  );
+}
+
+export async function simulateVendorCheckoutApi(payload: {
+  billingMode: CheckoutPaymentFlow;
+  allowPrepaid?: boolean;
+  allowCod?: boolean;
+  itemsSummary: string;
+  goodsAmountInr: number;
+  deadWeightKg: number;
+  customerPincode: string;
+  customerCity: string;
+  customerState: string;
+  isFragile?: boolean;
+  deliveryVerificationMode?: DeliveryVerificationMode;
+}): Promise<CheckoutSessionCreatedDto> {
+  return apiFetch<CheckoutSessionCreatedDto>('/api/v1/vendor/integrations/simulate-checkout', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface AdminPartnerSplitsQueryParams {
+  carrierId?: string;
+  vendorId?: string;
+  paymentFlow?: CheckoutPaymentFlow | '';
+  carrierPayableStatus?: CarrierPayableStatus | '';
+  window?: AdminShipmentWindow;
+  page?: number;
+  limit?: number;
+}
+
+export async function fetchAdminPartnerSplits(
+  params: AdminPartnerSplitsQueryParams = {},
+): Promise<AdminPartnerSplitsResponseDto> {
+  const query = new URLSearchParams();
+  if (params.carrierId) query.set('carrierId', params.carrierId);
+  if (params.vendorId) query.set('vendorId', params.vendorId);
+  if (params.paymentFlow) query.set('paymentFlow', params.paymentFlow);
+  if (params.carrierPayableStatus) query.set('carrierPayableStatus', params.carrierPayableStatus);
+  if (params.window) query.set('window', params.window);
+  if (params.page) query.set('page', String(params.page));
+  if (params.limit) query.set('limit', String(params.limit));
+  const qs = query.toString();
+  return apiFetch<AdminPartnerSplitsResponseDto>(
+    `/api/v1/admin/settlements/splits${qs ? `?${qs}` : ''}`,
+  );
+}
+
+export async function createCarrierSettlementBatchApi(
+  idempotencyKey: string,
+  payload: {
+    carrierId: string;
+    settlementMode: CarrierSettlementMode;
+    paymentReference: string;
+  },
+): Promise<{ batch: CarrierSettlementBatchDto; idempotentReplay: boolean }> {
+  return apiFetch<{ batch: CarrierSettlementBatchDto; idempotentReplay: boolean }>(
+    '/api/v1/admin/settlements/carrier-batches',
+    {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function downloadAdminPartnerSplitsCsv(
+  params: AdminPartnerSplitsQueryParams = {},
+): Promise<{ blob: Blob; filename: string }> {
+  const query = new URLSearchParams();
+  if (params.carrierId) query.set('carrierId', params.carrierId);
+  if (params.vendorId) query.set('vendorId', params.vendorId);
+  if (params.paymentFlow) query.set('paymentFlow', params.paymentFlow);
+  if (params.carrierPayableStatus) query.set('carrierPayableStatus', params.carrierPayableStatus);
+  if (params.window) query.set('window', params.window);
+  const qs = query.toString();
+  const res = await fetchWithAuthRetry(
+    `/api/v1/admin/settlements/splits/export${qs ? `?${qs}` : ''}`,
+  );
+  if (!res.ok) {
+    throw await parseErrorResponse(res);
+  }
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] ?? 'mca-partner-splits.csv';
+  const blob = await res.blob();
+  return { blob, filename };
 }

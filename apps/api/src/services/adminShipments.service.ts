@@ -24,6 +24,8 @@ import {
 } from './analytics.service';
 import { HubError } from './hub.service';
 import { cancelHubCounterBooking } from './hubCounter.service';
+import { reversePartnerSplitOnCancel } from './partnerSplit.service';
+import { emitPartnerWebhookBestEffort } from './partnerWebhook.service';
 import { resolveCarrierAdapter, type CarrierWithConfigAndCards } from './rateComparison.service';
 import { invalidateTrackingCache } from './tracking.service';
 import { creditWallet, fromPaise, releaseWalletHold, toPaise } from './wallet.service';
@@ -723,6 +725,7 @@ interface LockedAdminCancelRow {
   customer_price_inr: Prisma.Decimal;
   canonical_status: CanonicalStatus;
   booking_channel: BookingChannel;
+  external_order_id: string | null;
 }
 
 interface LockedHoldDiscrepancyRow {
@@ -773,7 +776,7 @@ export async function cancelAdminShipment(
   const outcome = await prisma.$transaction(async (tx) => {
     const lockedRows = await tx.$queryRaw<LockedAdminCancelRow[]>`
       SELECT id, order_number, user_id, carrier_id, awb_number, customer_price_inr,
-             canonical_status, booking_channel
+             canonical_status, booking_channel, external_order_id
       FROM shipments
       WHERE id = ${shipmentId}::uuid
       FOR UPDATE
@@ -857,18 +860,30 @@ export async function cancelAdminShipment(
       });
     }
 
-    const refundPaise = toPaise(row.customer_price_inr);
+    const splitReversal = await reversePartnerSplitOnCancel(
+      tx,
+      { id: row.id, orderNumber: row.order_number },
+      input.reason,
+      actor.userId,
+    );
+
+    const shouldRefundWallet =
+      !splitReversal.hasSplit || splitReversal.paymentFlow === 'VENDOR_WALLET';
+
+    const refundPaise = shouldRefundWallet ? toPaise(row.customer_price_inr) : 0;
     const refundInr = refundPaise / 100;
     const refundedStr = fromPaise(refundPaise);
 
-    await creditWallet({
-      userId: row.user_id,
-      amountInr: refundInr,
-      category: 'CANCELLATION_REFUND',
-      idempotencyKey: `admin-cancel:${row.id}`,
-      referenceId: row.order_number,
-      tx,
-    });
+    if (shouldRefundWallet && refundPaise > 0) {
+      await creditWallet({
+        userId: row.user_id,
+        amountInr: refundInr,
+        category: 'CANCELLATION_REFUND',
+        idempotencyKey: `admin-cancel:${row.id}`,
+        referenceId: row.order_number,
+        tx,
+      });
+    }
 
     await tx.shipment.update({
       where: { id: row.id },
@@ -899,6 +914,7 @@ export async function cancelAdminShipment(
           reason: input.reason,
           refundedInr: refundedStr,
           ...(releasedHoldInr ? { releasedHoldInr } : {}),
+          ...(splitReversal.pgRefundRef ? { pgRefundRef: splitReversal.pgRefundRef } : {}),
         },
         ipAddress: actor.ipAddress ?? null,
       },
@@ -909,19 +925,38 @@ export async function cancelAdminShipment(
         userId: row.user_id,
         type: 'CLAIM_UPDATE',
         title: `Shipment Cancelled — ${row.order_number}`,
-        message: `Admin cancelled ${row.order_number} (${input.reason}). ₹${refundedStr} refunded to your wallet.${releasedHoldInr ? ` Weight hold ₹${releasedHoldInr} released.` : ''}`,
+        message: `Admin cancelled ${row.order_number} (${input.reason}).${refundPaise > 0 ? ` ₹${refundedStr} refunded to your wallet.` : ''}${releasedHoldInr ? ` Weight hold ₹${releasedHoldInr} released.` : ''}`,
         referenceId: row.order_number,
       },
     });
 
     return {
+      userId: row.user_id,
+      bookingChannel: row.booking_channel,
+      externalOrderId: row.external_order_id,
       orderNumber: row.order_number,
       awbNumber: row.awb_number,
       refundedInr: refundedStr,
+      pgRefundRef: splitReversal.pgRefundRef,
     };
   });
 
   await invalidateTrackingCache([outcome.orderNumber, outcome.awbNumber]);
+
+  if (outcome.bookingChannel === 'PARTNER_API') {
+    await emitPartnerWebhookBestEffort({
+      vendorUserId: outcome.userId,
+      eventType: 'shipment.cancelled',
+      data: {
+        shipmentId,
+        externalOrderId: outcome.externalOrderId,
+        orderNumber: outcome.orderNumber,
+        awbNumber: outcome.awbNumber,
+        canonicalStatus: 'CANCELLED',
+        ...(outcome.pgRefundRef ? { pgRefundRef: outcome.pgRefundRef } : {}),
+      },
+    });
+  }
 
   const detail = await getAdminShipmentDetail(shipmentId);
   return { shipment: detail, refundedInr: outcome.refundedInr };

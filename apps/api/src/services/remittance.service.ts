@@ -215,6 +215,19 @@ export async function importCarrierCodSettlement(
         },
       });
 
+      await tx.partnerPaymentSplit.updateMany({
+        where: {
+          shipmentId: ship.id,
+          paymentFlow: 'COD_SPLIT',
+          carrierPayableStatus: 'ACCRUED',
+        },
+        data: {
+          carrierPayableStatus: 'NETTED_BY_CARRIER',
+          carrierSettledAt: new Date(row.settledAt),
+          carrierSettlementRef: row.settlementRef,
+        },
+      });
+
       matchedCount += 1;
       if (settledPaise !== expectedPaise) {
         variances.push({
@@ -260,6 +273,9 @@ export async function previewEligibleCodRemittances(): Promise<CodRemittancePrev
     },
     include: {
       carrier: { select: { code: true } },
+      partnerPaymentSplit: {
+        select: { paymentFlow: true, vendorNetPayableInr: true },
+      },
       user: {
         select: {
           id: true,
@@ -291,7 +307,12 @@ export async function previewEligibleCodRemittances(): Promise<CodRemittancePrev
   >();
 
   for (const s of shipments) {
-    const codPaise = s.codAmount ? toPaise(s.codAmount) : 0;
+    const codPaise =
+      s.partnerPaymentSplit?.paymentFlow === 'COD_SPLIT'
+        ? toPaise(s.partnerPaymentSplit.vendorNetPayableInr)
+        : s.codAmount
+          ? toPaise(s.codAmount)
+          : 0;
     const settledPaise = s.carrierCodSettledInr ? toPaise(s.carrierCodSettledInr) : null;
     let group = groups.get(s.userId);
     if (!group) {
@@ -503,10 +524,23 @@ export async function createCodRemittanceBatch(
       }
     }
 
-    const totalCodPaise = lockedShipments.reduce(
-      (sum, row) => sum + (row.cod_amount ? toPaise(row.cod_amount) : 0),
-      0,
+    const lockedIds = lockedShipments.map((s) => s.id);
+    const codSplitRows = await tx.partnerPaymentSplit.findMany({
+      where: {
+        shipmentId: { in: lockedIds },
+        paymentFlow: 'COD_SPLIT',
+      },
+      select: { shipmentId: true, vendorNetPayableInr: true },
+    });
+    const codSplitPayableMap = new Map(
+      codSplitRows.map((sp) => [sp.shipmentId, toPaise(sp.vendorNetPayableInr)]),
     );
+
+    const totalCodPaise = lockedShipments.reduce((sum, row) => {
+      const splitVal = codSplitPayableMap.get(row.id);
+      if (splitVal !== undefined) return sum + splitVal;
+      return sum + (row.cod_amount ? toPaise(row.cod_amount) : 0);
+    }, 0);
     const settledNegativePaise = Math.max(0, -toPaise(lockedWallet[0].balance_inr));
     const pendingDuesPaise = Math.min(totalCodPaise, settledNegativePaise);
     const netPayablePaise = totalCodPaise - pendingDuesPaise;
@@ -692,6 +726,43 @@ export async function settleCodRemittanceBatch(
         _count: { select: { shipments: true } },
       },
     });
+
+    const remittedShipments = await tx.shipment.findMany({
+      where: { codRemittanceId: batch.id },
+      select: { id: true, carrierCodSettledAt: true },
+    });
+    if (remittedShipments.length > 0) {
+      const remIds = remittedShipments.map((s) => s.id);
+      await tx.partnerPaymentSplit.updateMany({
+        where: {
+          shipmentId: { in: remIds },
+          paymentFlow: 'COD_SPLIT',
+          splitStatus: { in: ['PENDING_DELIVERY', 'READY_FOR_REMITTANCE'] },
+        },
+        data: {
+          splitStatus: 'REMITTED',
+          vendorSettledAt: now,
+        },
+      });
+
+      const carrierSettledIds = remittedShipments
+        .filter((s) => s.carrierCodSettledAt !== null)
+        .map((s) => s.id);
+      if (carrierSettledIds.length > 0) {
+        await tx.partnerPaymentSplit.updateMany({
+          where: {
+            shipmentId: { in: carrierSettledIds },
+            paymentFlow: 'COD_SPLIT',
+            carrierPayableStatus: 'ACCRUED',
+          },
+          data: {
+            carrierPayableStatus: 'NETTED_BY_CARRIER',
+            carrierSettledAt: now,
+            carrierSettlementRef: utr ?? batch.batch_code,
+          },
+        });
+      }
+    }
 
     await tx.auditLog.create({
       data: {

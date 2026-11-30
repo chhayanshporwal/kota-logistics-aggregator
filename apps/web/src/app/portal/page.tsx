@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { AlertTriangle, Bell, Calculator, Lock, Package, Wallet } from 'lucide-react';
+import { AlertTriangle, Bell, Calculator, Code2, Lock, Package, Wallet } from 'lucide-react';
 import type {
   CanonicalStatus,
   CodRemittanceDto,
@@ -43,9 +43,10 @@ import { WalletTab } from '@/components/portal/WalletTab';
 import { ShipmentsTab } from '@/components/portal/ShipmentsTab';
 import { DiscrepanciesPanel } from '@/components/portal/DiscrepanciesPanel';
 import { NdrAlertsPanel } from '@/components/portal/NdrAlertsPanel';
+import { ApiIntegrationsTab } from '@/components/portal/ApiIntegrationsTab';
 import { Skeleton } from '@/components/ui/Skeleton';
 
-type PortalTabKey = 'rates' | 'wallet' | 'shipments' | 'discrepancies' | 'ndr';
+type PortalTabKey = 'rates' | 'wallet' | 'shipments' | 'discrepancies' | 'ndr' | 'integrations';
 
 export default function PortalPage() {
   const router = useRouter();
@@ -210,6 +211,12 @@ export default function PortalPage() {
         setUser(stored);
         void loadWallet(1);
         void loadShipments('');
+        if (stored.role === 'VENDOR' && typeof window !== 'undefined') {
+          const tabParam = new URLSearchParams(window.location.search).get('tab');
+          if (tabParam === 'integrations') {
+            setActiveTab('integrations');
+          }
+        }
       }
     }
     setAuthReady(true);
@@ -282,6 +289,9 @@ export default function PortalPage() {
     { key: 'shipments', label: 'Shipments', icon: Package },
     { key: 'discrepancies', label: 'Discrepancies', icon: AlertTriangle },
     { key: 'ndr', label: 'NDR & Alerts', icon: Bell },
+    ...(user?.role === 'VENDOR'
+      ? [{ key: 'integrations' as const, label: 'API & Integrations', icon: Code2 }]
+      : []),
   ];
 
   const openHoldCount = discrepancies.filter((d) => d.status === 'OPEN').length;
@@ -563,6 +573,12 @@ export default function PortalPage() {
                 </Link>
               </div>
             )}
+          </div>
+        )}
+
+        {activeTab === 'integrations' && user?.role === 'VENDOR' && (
+          <div role="tabpanel" aria-labelledby="tab-integrations">
+            <ApiIntegrationsTab />
           </div>
         )}
       </main>

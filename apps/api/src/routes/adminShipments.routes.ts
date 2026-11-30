@@ -11,12 +11,13 @@ import {
   getAdminShipmentDetail,
   listAdminShipments,
 } from '../services/adminShipments.service';
+import { PartnerSplitError } from '../services/partnerSplit.service';
 import { wrap } from '../utils/asyncWrap';
 
 const uuidSchema = z.string().uuid('Invalid shipment ID');
 
 function handleServiceError(res: Response, err: unknown): boolean {
-  if (err instanceof AdminShipmentError) {
+  if (err instanceof AdminShipmentError || err instanceof PartnerSplitError) {
     res.status(err.statusCode).json({ error: err.message, code: err.code });
     return true;
   }

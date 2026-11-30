@@ -68,6 +68,7 @@ const CHANNEL_LABELS: Record<BookingChannel, string> = {
   PORTAL: 'Portal',
   BULK_CSV: 'Bulk CSV',
   HUB_COUNTER: 'Hub Counter',
+  PARTNER_API: 'Partner API',
 };
 
 const WINDOW_LABELS: Record<AdminShipmentWindow, string> = {

@@ -31,6 +31,8 @@ import { prisma } from '../db/prisma';
 import { createStorageAdapter, type IStorageAdapter } from '../storage/storage.adapter';
 import { generateAndStoreShippingLabel } from './label.service';
 import { ensureInvoiceForShipment } from './invoice.service';
+import { reversePartnerSplitOnCancel } from './partnerSplit.service';
+import { emitPartnerWebhookBestEffort } from './partnerWebhook.service';
 import { PaymentGatewayError, verifyPaymentSignature } from './paymentGateway.stub';
 import {
   CarrierCapabilityRejectedError,
@@ -38,11 +40,13 @@ import {
   resolveCarrierAdapter,
   type CarrierWithConfigAndCards,
 } from './rateComparison.service';
+import { invalidateTrackingCache } from './tracking.service';
 import {
   creditWallet,
   debitWallet,
   fromPaise,
   getWalletSummary,
+  serializeWallet,
   toPaise,
   WalletError,
 } from './wallet.service';
@@ -605,25 +609,30 @@ export async function createShipmentBooking(
 
 interface LockedShipmentRow {
   id: string;
+  order_number: string;
   user_id: string;
   carrier_id: string;
   awb_number: string | null;
   customer_price_inr: Prisma.Decimal;
   canonical_status: CanonicalStatus;
+  booking_channel: BookingChannel;
+  external_order_id: string | null;
 }
 
 /**
  * Cancels an eligible pre-pickup shipment (`BOOKED` | `LABEL_GENERATED`) under a
- * `SELECT ... FOR UPDATE` row lock and refunds `customerPriceInr` back to the user's wallet.
+ * `SELECT ... FOR UPDATE` row lock, reverses any linked PartnerPaymentSplit atomically,
+ * and refunds `customerPriceInr` back to the user's wallet when wallet-funded.
  */
 export async function cancelShipmentBooking(
   actor: { userId: string; role: UserRole },
   shipmentId: string,
   deps: ShipmentServiceDeps = {},
 ): Promise<ShipmentCancelResponseDto> {
-  return prisma.$transaction(async (tx) => {
+  const outcome = await prisma.$transaction(async (tx) => {
     const lockedRows = await tx.$queryRaw<LockedShipmentRow[]>`
-      SELECT id, user_id, carrier_id, awb_number, customer_price_inr, canonical_status
+      SELECT id, order_number, user_id, carrier_id, awb_number, customer_price_inr,
+             canonical_status, booking_channel, external_order_id
       FROM shipments
       WHERE id = ${shipmentId}::uuid
       FOR UPDATE
@@ -646,6 +655,13 @@ export async function cancelShipmentBooking(
         `Cannot cancel shipment in ${row.canonical_status} status`,
       );
     }
+
+    const splitReversal = await reversePartnerSplitOnCancel(
+      tx,
+      { id: row.id, orderNumber: row.order_number },
+      'Cancelled prior to pickup / hub inward',
+      actor.userId,
+    );
 
     if (row.awb_number) {
       const carrier = await tx.carrier.findUnique({
@@ -672,34 +688,83 @@ export async function cancelShipmentBooking(
       include: { carrier: { select: { code: true, name: true } } },
     });
 
+    const shouldRefundWallet =
+      !splitReversal.hasSplit || splitReversal.paymentFlow === 'VENDOR_WALLET';
+
     await tx.trackingEvent.create({
       data: {
         shipmentId: row.id,
         canonicalStatus: 'CANCELLED',
         rawCarrierStatus: 'SHIPMENT_CANCELLED',
         location: 'Kota Hub, RJ',
-        remarks: 'Shipment cancelled before pickup/hub inward; refunded to wallet',
+        remarks: shouldRefundWallet
+          ? 'Shipment cancelled before pickup/hub inward; refunded to wallet'
+          : splitReversal.paymentFlow === 'PREPAID_SPLIT'
+            ? `Shipment cancelled before hub inward; PG split refund initiated (${splitReversal.pgRefundRef ?? 'stub'})`
+            : 'COD Split shipment cancelled before hub inward',
         eventTimestamp: new Date(),
         source: 'HUB_SCAN',
       },
     });
 
-    const refundAmountInr = toPaise(row.customer_price_inr) / 100;
-    const refundRes = await creditWallet({
-      userId: row.user_id,
-      amountInr: refundAmountInr,
-      category: 'CANCELLATION_REFUND',
-      idempotencyKey: `cancel:${row.id}`,
-      referenceId: row.id,
-      tx,
-    });
+    const refundPaise = shouldRefundWallet ? toPaise(row.customer_price_inr) : 0;
+    let walletDto;
+    if (shouldRefundWallet && refundPaise > 0) {
+      const refundRes = await creditWallet({
+        userId: row.user_id,
+        amountInr: refundPaise / 100,
+        category: 'CANCELLATION_REFUND',
+        idempotencyKey: `cancel:${row.id}`,
+        referenceId: row.id,
+        tx,
+      });
+      walletDto = refundRes.wallet;
+    } else {
+      const walletRow = await tx.wallet.findUniqueOrThrow({ where: { userId: row.user_id } });
+      walletDto = serializeWallet(walletRow);
+    }
 
     return {
-      shipment: serializeShipment(updatedShipment),
-      refundedInr: fromPaise(toPaise(row.customer_price_inr)),
-      wallet: refundRes.wallet,
+      result: {
+        shipment: serializeShipment(updatedShipment),
+        refundedInr: fromPaise(refundPaise),
+        wallet: walletDto,
+      },
+      webhookMeta:
+        row.booking_channel === 'PARTNER_API'
+          ? {
+              vendorUserId: row.user_id,
+              shipmentId: row.id,
+              externalOrderId: row.external_order_id,
+              orderNumber: row.order_number,
+              awbNumber: row.awb_number,
+              pgRefundRef: splitReversal.pgRefundRef,
+            }
+          : null,
+      cacheIds: [row.order_number, row.awb_number],
     };
   });
+
+  await invalidateTrackingCache(outcome.cacheIds);
+
+  if (outcome.webhookMeta) {
+    await emitPartnerWebhookBestEffort({
+      vendorUserId: outcome.webhookMeta.vendorUserId,
+      eventType: 'shipment.cancelled',
+      data: {
+        shipmentId: outcome.webhookMeta.shipmentId,
+        externalOrderId: outcome.webhookMeta.externalOrderId,
+        orderNumber: outcome.webhookMeta.orderNumber,
+        awbNumber: outcome.webhookMeta.awbNumber,
+        canonicalStatus: 'CANCELLED',
+        ...(outcome.webhookMeta.pgRefundRef
+          ? { pgRefundRef: outcome.webhookMeta.pgRefundRef }
+          : {}),
+      },
+    });
+  }
+
+  return outcome.result;
 }
 
 export async function listShipmentsForActor(

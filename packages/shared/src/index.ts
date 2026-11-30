@@ -83,10 +83,11 @@ export const WALLET_LEDGER_CATEGORIES = [
   'CLAIM_PAYOUT',
   'COUNTER_COLLECTION',
   'COUNTER_REFUND',
+  'CHECKOUT_SPLIT_SETTLEMENT',
 ] as const;
 export type WalletLedgerCategory = (typeof WALLET_LEDGER_CATEGORIES)[number];
 
-export const BOOKING_CHANNELS = ['PORTAL', 'BULK_CSV', 'HUB_COUNTER'] as const;
+export const BOOKING_CHANNELS = ['PORTAL', 'BULK_CSV', 'HUB_COUNTER', 'PARTNER_API'] as const;
 export type BookingChannel = (typeof BOOKING_CHANNELS)[number];
 
 export const COUNTER_PAYMENT_MODES = ['CASH', 'UPI', 'CARD'] as const;
@@ -360,6 +361,8 @@ export interface ShipmentDto {
   bookedByStaffName: string | null;
   counterPaymentMode: CounterPaymentMode | null;
   counterPaymentRef: string | null;
+  externalOrderId?: string | null;
+  pickupAddressJson?: AddressInfo | null;
   hubBinLocation?: string | null;
   pieceCount?: number;
   isFragile?: boolean;
@@ -890,6 +893,8 @@ export interface AdminShipmentListItemDto {
   bookedByStaffName: string | null;
   counterPaymentMode: CounterPaymentMode | null;
   counterPaymentRef: string | null;
+  externalOrderId?: string | null;
+  pickupAddressJson?: AddressInfo | null;
   hubBinLocation?: string | null;
   pieceCount?: number;
   isFragile?: boolean;
@@ -954,6 +959,8 @@ export interface AdminShipmentDetailDto {
   bookedByStaffName: string | null;
   counterPaymentMode: CounterPaymentMode | null;
   counterPaymentRef: string | null;
+  externalOrderId?: string | null;
+  pickupAddressJson?: AddressInfo | null;
   lastTrackedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -1148,6 +1155,8 @@ export interface HubPendingInwardItemDto {
   insuranceOpted: boolean;
   hubBinLocation: string | null;
   bookingChannel: BookingChannel;
+  externalOrderId?: string | null;
+  pickupAddress?: AddressInfo | null;
   createdAt: string;
 }
 
@@ -1189,6 +1198,8 @@ export interface HubParcelSearchItemDto {
   tamperEvidentSealNo: string | null;
   insuranceOpted: boolean;
   manifestCode: string | null;
+  externalOrderId?: string | null;
+  pickupAddress?: AddressInfo | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -1224,6 +1235,8 @@ export interface HubParcelOperationalDetailDto {
   };
   origin: AddressInfo;
   destination: AddressInfo;
+  externalOrderId?: string | null;
+  pickupAddress?: AddressInfo | null;
   declaredWeightKg: string;
   chargeableWeightKg: string;
   actualHubWeightKg: string | null;
@@ -1247,4 +1260,361 @@ export interface HubParcelOperationalDetailDto {
   trackingEvents: TrackingEventDto[];
   createdAt: string;
   updatedAt: string;
+}
+
+// ── Slice 8B: Partner API, Hosted Checkout & 4-Way Split Settlement ──────
+
+export const CHECKOUT_SESSION_STATUSES = [
+  'OPEN',
+  'COMPLETED',
+  'EXPIRED',
+  'CANCELLED',
+] as const;
+export type CheckoutSessionStatus = (typeof CHECKOUT_SESSION_STATUSES)[number];
+
+export const CHECKOUT_PAYMENT_FLOWS = [
+  'PREPAID_SPLIT',
+  'COD_SPLIT',
+  'VENDOR_WALLET',
+] as const;
+export type CheckoutPaymentFlow = (typeof CHECKOUT_PAYMENT_FLOWS)[number];
+
+export const PARTNER_SPLIT_STATUSES = [
+  'PENDING_DELIVERY',
+  'SETTLED_VIA_PG_SPLIT',
+  'SETTLED_VIA_VENDOR_WALLET',
+  'READY_FOR_REMITTANCE',
+  'REMITTED',
+  'RTO_CHARGED',
+  'CANCELLED_REFUNDED',
+] as const;
+export type PartnerSplitStatus = (typeof PARTNER_SPLIT_STATUSES)[number];
+
+export const CARRIER_PAYABLE_STATUSES = [
+  'ACCRUED',
+  'NETTED_BY_CARRIER',
+  'SETTLED_TO_CARRIER',
+  'REVERSED',
+] as const;
+export type CarrierPayableStatus = (typeof CARRIER_PAYABLE_STATUSES)[number];
+
+export const CARRIER_SETTLEMENT_MODES = [
+  'CARRIER_WALLET_AUTO',
+  'BANK_NEFT',
+  'COD_NETTED',
+] as const;
+export type CarrierSettlementMode = (typeof CARRIER_SETTLEMENT_MODES)[number];
+
+export const PARTNER_WEBHOOK_EVENTS = [
+  'shipment.booked',
+  'shipment.received_at_hub',
+  'shipment.handed_over',
+  'shipment.delivered',
+  'shipment.rto',
+  'shipment.cancelled',
+  'settlement.split_updated',
+] as const;
+export type PartnerWebhookEventType = (typeof PARTNER_WEBHOOK_EVENTS)[number];
+
+export interface VendorApiKeyDto {
+  id: string;
+  name: string;
+  keyPrefix: string;
+  isActive: boolean;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+}
+
+export interface VendorWebhookConfigDto {
+  webhookUrl: string;
+  isActive: boolean;
+  maskedSecret: string | null;
+  hasSecret: boolean;
+  pgLinkedAccountId: string | null;
+  defaultPickupAddress: AddressInfo | null;
+  updatedAt: string | null;
+}
+
+export interface WebhookDeliveryLogDto {
+  id: string;
+  eventId: string;
+  eventType: string;
+  targetUrl: string;
+  statusCode: number | null;
+  responseBody: string | null;
+  attemptCount: number;
+  deliveredAt: string | null;
+  failedAt: string | null;
+  createdAt: string;
+}
+
+export interface VendorIntegrationsOverviewDto {
+  apiKeys: VendorApiKeyDto[];
+  webhookConfig: VendorWebhookConfigDto;
+  recentLogs: WebhookDeliveryLogDto[];
+  allowedOriginPincodePrefixes: string[];
+}
+
+/** Vendor-scoped split statement DTO — strictly omits carrierShareInr & mcaNetMarginInr */
+export interface VendorPartnerSplitStatementDto {
+  id: string;
+  shipmentId: string;
+  externalOrderId: string | null;
+  orderNumber: string;
+  awbNumber: string | null;
+  carrierName: string;
+  carrierCode: string;
+  paymentFlow: CheckoutPaymentFlow;
+  splitStatus: PartnerSplitStatus;
+  goodsAmountInr: string;
+  deliveryFeeInr: string;
+  totalCollectedInr: string;
+  vendorNetPayableInr: string;
+  rtoRecoveryChargedInr: string;
+  pgVendorTransferRef: string | null;
+  vendorSettledAt: string | null;
+  createdAt: string;
+}
+
+export interface VendorPartnerSplitsSummaryDto {
+  totalGoodsValueInr: string;
+  settledToVendorInr: string;
+  pendingCodVendorInr: string;
+  corporateWalletBilledInr: string;
+}
+
+export interface VendorPartnerSplitsResponseDto {
+  splits: VendorPartnerSplitStatementDto[];
+  summary: VendorPartnerSplitsSummaryDto;
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface CreateCheckoutSessionRequestDto {
+  externalOrderId: string;
+  itemsSummary: string;
+  goodsAmountInr: number;
+  pickupAddress: AddressInfo;
+  customerAddress: AddressInfo;
+  deadWeightKg: number;
+  lengthCm?: number;
+  widthCm?: number;
+  heightCm?: number;
+  pieceCount?: number;
+  declaredValueInr?: number;
+  isFragile?: boolean;
+  isCritical?: boolean;
+  isOdaPincode?: boolean;
+  deliveryVerificationMode?: DeliveryVerificationMode;
+  insuranceOpted?: boolean;
+  allowCustomerOptionChanges?: boolean;
+  allowPrepaid?: boolean;
+  allowCod?: boolean;
+  billingMode?: CheckoutPaymentFlow;
+  returnUrl?: string;
+  cancelUrl?: string;
+}
+
+export interface CheckoutSessionCreatedDto {
+  sessionId: string;
+  sessionToken: string;
+  externalOrderId: string;
+  billingMode: CheckoutPaymentFlow;
+  checkoutUrl: string;
+  expiresAt: string;
+  idempotentReplay: boolean;
+}
+
+export interface PublicCheckoutRateOptionDto {
+  carrierId: string;
+  carrierCode: string;
+  carrierName: string;
+  segment: CarrierSegment;
+  serviceType: ServiceType;
+  serviceName: string;
+  zone: RateZone;
+  chargeableWeightKg: number;
+  gstRatePct: number;
+  gstInr: number;
+  finalPriceInr: number;
+  eddMinDays: number;
+  eddMaxDays: number;
+  passThroughEdd: string;
+  estimatedDeliveryDate: string;
+  tags: RateSmartTag[];
+  recommendedScore: number;
+  insuranceFeeInr: number;
+  insuranceAvailable: boolean;
+  effectiveCoverageCapInr: number;
+  supportsFragile: boolean;
+  supportsCriticalCargo: boolean;
+  supportsOtpPod: boolean;
+  supportsSignaturePhotoPod: boolean;
+  supportsMultiPiece: boolean;
+}
+
+export interface PublicCheckoutRatesResponseDto {
+  paymentMode: PaymentMode;
+  zone: RateZone;
+  options: PublicCheckoutRateOptionDto[];
+  ineligibleCarriers: IneligibleCarrierDto[];
+  eligibleCount: number;
+  ineligibleCount: number;
+}
+
+export interface ConfirmCheckoutResponseDto {
+  sessionToken: string;
+  externalOrderId: string;
+  orderNumber: string;
+  awbNumber: string;
+  carrierCode: string;
+  carrierName: string;
+  paymentFlow: CheckoutPaymentFlow;
+  goodsAmountInr: string;
+  deliveryFeeInr: string;
+  totalCollectedInr: string;
+  pgVendorTransferRef: string | null;
+  trackingUrl: string;
+  returnUrlWithParams: string | null;
+  idempotentReplay: boolean;
+}
+
+export interface PublicCheckoutSessionDto {
+  sessionToken: string;
+  vendorBusinessName: string;
+  externalOrderId: string;
+  itemsSummary: string;
+  goodsAmountInr: string;
+  pickupCity: string;
+  pickupPincode: string;
+  customerAddress: AddressInfo;
+  deadWeightKg: number;
+  dimensionsCm: DimensionsCm | null;
+  pieceCount: number;
+  declaredValueInr: number;
+  isFragile: boolean;
+  isCritical: boolean;
+  isOdaPincode: boolean;
+  deliveryVerificationMode: DeliveryVerificationMode;
+  insuranceOpted: boolean;
+  allowCustomerOptionChanges: boolean;
+  allowPrepaid: boolean;
+  allowCod: boolean;
+  billingMode: CheckoutPaymentFlow;
+  status: CheckoutSessionStatus;
+  expiresAt: string;
+  completedAt: string | null;
+  cancelUrl: string | null;
+  receipt: ConfirmCheckoutResponseDto | null;
+}
+
+export interface ConfirmCheckoutRequestDto {
+  carrierCode: string;
+  serviceType: ServiceType;
+  paymentMode?: PaymentMode;
+  isFragile?: boolean;
+  isCritical?: boolean;
+  isOdaPincode?: boolean;
+  deliveryVerificationMode?: DeliveryVerificationMode;
+  insuranceOpted?: boolean;
+  paymentConfirmation?: PaymentConfirmationDto;
+}
+
+export interface PartnerShipmentStatusDto {
+  shipmentId: string;
+  externalOrderId: string | null;
+  orderNumber: string;
+  awbNumber: string | null;
+  carrierCode: string;
+  carrierName: string;
+  canonicalStatus: CanonicalStatus;
+  trackingUrl: string;
+  labelUrl: string | null;
+  split: VendorPartnerSplitStatementDto | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminPartnerSplitDto {
+  id: string;
+  shipmentId: string;
+  orderNumber: string;
+  awbNumber: string | null;
+  externalOrderId: string | null;
+  vendorId: string;
+  vendorName: string;
+  businessName: string | null;
+  carrierId: string;
+  carrierCode: string;
+  carrierName: string;
+  paymentFlow: CheckoutPaymentFlow;
+  splitStatus: PartnerSplitStatus;
+  carrierPayableStatus: CarrierPayableStatus;
+  goodsAmountInr: string;
+  deliveryFeeInr: string;
+  totalCollectedInr: string;
+  carrierShareInr: string;
+  gstReserveInr: string;
+  mcaNetMarginInr: string;
+  vendorNetPayableInr: string;
+  rtoRecoveryChargedInr: string;
+  pgPaymentId: string | null;
+  pgVendorTransferRef: string | null;
+  pgPlatformTransferRef: string | null;
+  carrierSettlementRef: string | null;
+  vendorSettledAt: string | null;
+  carrierSettledAt: string | null;
+  createdAt: string;
+}
+
+export interface AdminCarrierPayableRollupDto {
+  carrierId: string;
+  carrierCode: string;
+  carrierName: string;
+  accruedCount: number;
+  accruedPayableInr: string;
+  settledCount: number;
+  settledPayableInr: string;
+}
+
+export interface AdminPartnerSplitsSummaryDto {
+  totalCollectedInr: string;
+  totalVendorShareInr: string;
+  totalCarrierPayableAccruedInr: string;
+  totalCarrierSettledInr: string;
+  totalGstReserveInr: string;
+  totalMcaNetMarginInr: string;
+  cancelledCount?: number;
+}
+
+export interface CarrierSettlementBatchDto {
+  id: string;
+  batchCode: string;
+  carrierId: string;
+  carrierCode: string;
+  carrierName: string;
+  settlementMode: CarrierSettlementMode;
+  shipmentCount: number;
+  totalCarrierPayableInr: string;
+  paymentReference: string;
+  settledAt: string;
+  createdAt: string;
+}
+
+export interface AdminPartnerSplitsResponseDto {
+  splits: AdminPartnerSplitDto[];
+  summary: AdminPartnerSplitsSummaryDto;
+  carrierRollups: AdminCarrierPayableRollupDto[];
+  recentBatches: CarrierSettlementBatchDto[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
 }
